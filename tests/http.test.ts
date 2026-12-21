@@ -1,45 +1,21 @@
-import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { afterEach, describe, expect, it } from 'vitest';
-import { loadConfig } from '../src/config.ts';
-import { createHttpApp, type HttpApp } from '../src/http/app.ts';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { loadConfig, localOrigin } from '../src/config.ts';
+import { createPaymentApp } from '../src/http/app.ts';
 import { SERVER_INFO } from '../src/info.ts';
-
-const BASE = 'http://127.0.0.1';
-
-/**
- * Sends a request to the app in-process with the Host header a real HTTP
- * client would send. Without it the DNS-rebinding protection rejects the call.
- */
-async function request(http: HttpApp, input: string | URL, init?: RequestInit): Promise<Response> {
-  const headers = new Headers(init?.headers);
-  headers.set('host', new URL(input).host);
-  return http.app.request(input, { ...init, headers });
-}
-
-/** Connects a real MCP client to the app in-process: no port, no mock transport. */
-async function connect(http: HttpApp): Promise<Client> {
-  const client = new Client({ name: 'cart-mcp-tests', version: '0.0.0' });
-  const transport = new StreamableHTTPClientTransport(new URL(`${BASE}/mcp`), {
-    fetch: (input, init) => request(http, input, init),
-  });
-  await client.connect(transport);
-  return client;
-}
+import type { CartOutput, CheckoutOutput } from '../src/mcp/schemas.ts';
+import { createRuntime } from '../src/runtime.ts';
+import { BASE, call, createTestApp, type TestApp } from './mcp/harness.ts';
 
 describe('HTTP app', () => {
-  let http: HttpApp | undefined;
-  let client: Client | undefined;
+  let app: TestApp;
 
-  afterEach(async () => {
-    await client?.close();
-    await http?.mcp.close();
-    client = undefined;
-    http = undefined;
+  beforeEach(() => {
+    app = createTestApp();
   });
+  afterEach(() => app.close());
 
   it('answers the health check', async () => {
-    http = createHttpApp({ host: '127.0.0.1' });
-    const response = await request(http, `${BASE}/healthz`);
+    const response = await app.request(`${BASE}/healthz`);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       status: 'ok',
@@ -48,38 +24,157 @@ describe('HTTP app', () => {
     });
   });
 
-  it('serves MCP to a real client', async () => {
-    http = createHttpApp({ host: '127.0.0.1' });
-    client = await connect(http);
-
-    expect(client.getServerVersion()?.name).toBe(SERVER_INFO.name);
-    expect(client.getInstructions()).toContain('complete_checkout');
-
-    const { tools } = await client.listTools();
-    expect(tools).toEqual([]);
+  it('serves MCP to clients of both protocol eras', async () => {
+    for (const client of [await app.legacyClient(), await app.modernClient()]) {
+      expect(client.getServerVersion()?.name).toBe(SERVER_INFO.name);
+      expect(client.getInstructions()).toContain('complete_checkout');
+      expect((await client.listTools()).tools).toHaveLength(10);
+    }
   });
 
   it('rejects a foreign Origin on a loopback bind', async () => {
-    http = createHttpApp({ host: '127.0.0.1' });
-    const response = await request(http, `${BASE}/healthz`, {
+    const response = await app.request(`${BASE}/healthz`, {
       headers: { origin: 'https://evil.example' },
     });
     expect(response.status).toBe(403);
   });
 });
 
-describe('loadConfig', () => {
+describe('simulated payment page', () => {
+  let app: TestApp;
+
+  afterEach(() => app.close());
+
+  /** Takes a cart to the point where a payment link exists and returns the link. */
+  async function paymentLink(variantId: string): Promise<string> {
+    const client = await app.legacyClient();
+    const cart = await call<CartOutput>(client, 'update_cart_items', {
+      items: [{ variant_id: variantId, quantity: 1 }],
+    });
+    const checkout = await call<CheckoutOutput>(client, 'create_checkout', {
+      cart_id: cart.data.id,
+      destination: { country: 'US', region: 'CA' },
+    });
+    await call(client, 'update_checkout', {
+      checkout_id: checkout.data.id,
+      fulfillment_option_id: 'standard',
+    });
+    const pending = await call<CheckoutOutput>(client, 'complete_checkout', {
+      checkout_id: checkout.data.id,
+    });
+    if (!pending.data.continue_url) {
+      throw new Error('Expected a payment link');
+    }
+    return pending.data.continue_url;
+  }
+
+  it('shows the order, says it is simulated, and locks the page down', async () => {
+    app = createTestApp();
+    const response = await app.request(await paymentLink('mug'));
+    const html = await response.text();
+
+    expect(response.status).toBe(200);
+    expect(html).toContain('Simulated payment page');
+    expect(html).toContain('1 &times; Trail Mug');
+    expect(html).toContain('<button class="pay" type="submit">Pay $');
+    expect(response.headers.get('content-security-policy')).toContain("default-src 'none'");
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+  });
+
+  it('escapes catalog text', async () => {
+    app = createTestApp([
+      {
+        id: 'prod_x',
+        title: 'Mug "deluxe" & more',
+        description: 'A mug.',
+        category: 'Camp kitchen',
+        currency: 'USD',
+        variants: [{ id: 'x', productId: 'prod_x', title: 'One size', price: 1000, available: 5 }],
+      },
+    ]);
+    const html = await (await app.request(await paymentLink('x'))).text();
+    expect(html).toContain('Mug &quot;deluxe&quot; &amp; more');
+  });
+
+  it('can be paid once and only once', async () => {
+    app = createTestApp();
+    const link = await paymentLink('mug');
+
+    const first = await app.request(`${link}/pay`, { method: 'POST' });
+    expect(first.status).toBe(303);
+    expect(first.headers.get('location')).toBe(new URL(link).pathname);
+    expect(await (await app.request(link)).text()).toContain('Payment received');
+
+    await app.request(`${link}/cancel`, { method: 'POST' });
+    expect(await (await app.request(link)).text()).toContain('Payment received');
+  });
+
+  it('answers 404 for links that do not exist', async () => {
+    app = createTestApp();
+    for (const path of ['/pay/pay_missing', '/pay/..%2Fhealthz', '/pay/<script>']) {
+      expect((await app.request(`${BASE}${path}`)).status, path).toBe(404);
+    }
+    const post = await app.request(`${BASE}/pay/pay_missing/pay`, { method: 'POST' });
+    expect(post.status).toBe(404);
+  });
+
+  it('refuses a cross-site form post', async () => {
+    app = createTestApp();
+    const link = await paymentLink('mug');
+    const response = await app.request(`${link}/pay`, {
+      method: 'POST',
+      headers: { origin: 'https://evil.example' },
+    });
+    expect(response.status).toBe(403);
+    expect(await (await app.request(link)).text()).not.toContain('Payment received');
+  });
+
+  it('is served on its own for the stdio entry point, without the MCP endpoint', async () => {
+    app = createTestApp();
+    const runtime = createRuntime({ publicUrl: BASE });
+    const pages = createPaymentApp({ runtime, host: '127.0.0.1' });
+    const get = (path: string) =>
+      pages?.request(`${BASE}${path}`, { headers: { host: '127.0.0.1' } });
+
+    expect((await get('/pay/pay_missing'))?.status).toBe(404);
+    expect((await get('/mcp'))?.status).toBe(404);
+  });
+});
+
+describe('configuration', () => {
   it('applies defaults', () => {
-    expect(loadConfig({})).toEqual({ host: '127.0.0.1', port: 3000 });
+    expect(loadConfig({})).toEqual({ host: '127.0.0.1', port: 3000, payPort: 0 });
   });
 
-  it('parses lists and numbers', () => {
+  it('parses lists, numbers and the public URL', () => {
     expect(
-      loadConfig({ HOST: '0.0.0.0', PORT: '8080', ALLOWED_HOSTS: 'shop.example, api.example' }),
-    ).toEqual({ host: '0.0.0.0', port: 8080, allowedHosts: ['shop.example', 'api.example'] });
+      loadConfig({
+        HOST: '0.0.0.0',
+        PORT: '8080',
+        ALLOWED_HOSTS: 'shop.example, api.example',
+        PUBLIC_URL: 'https://shop.example',
+        PAY_PORT: '4010',
+      }),
+    ).toEqual({
+      host: '0.0.0.0',
+      port: 8080,
+      allowedHosts: ['shop.example', 'api.example'],
+      publicUrl: 'https://shop.example',
+      payPort: 4010,
+    });
   });
 
-  it('fails fast on a bad port', () => {
+  it('fails fast on bad values', () => {
     expect(() => loadConfig({ PORT: 'not-a-port' })).toThrow(/Invalid configuration/);
+    expect(() => loadConfig({ PUBLIC_URL: 'javascript:alert(1)' })).toThrow(
+      /Invalid configuration/,
+    );
+  });
+
+  it('builds a reachable origin from the bound address', () => {
+    expect(localOrigin('127.0.0.1', 3000)).toBe('http://127.0.0.1:3000');
+    expect(localOrigin('0.0.0.0', 8080)).toBe('http://localhost:8080');
+    expect(localOrigin('::1', 8080)).toBe('http://[::1]:8080');
   });
 });
