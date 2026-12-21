@@ -11,6 +11,7 @@ const LOOPBACK = '127.0.0.1';
 const config = loadConfig();
 const runtime = createRuntime({
   payment: config.payment,
+  ...(config.databasePath ? { databasePath: config.databasePath } : {}),
   ...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
 });
 

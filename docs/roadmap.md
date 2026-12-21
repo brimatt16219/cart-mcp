@@ -9,7 +9,7 @@ The goal is a server that runs with zero setup and demonstrates the whole flow, 
 - [x] Ten MCP tools over Streamable HTTP and stdio
 - [x] Payment hand-off with the mock hosted page
 - [x] Stripe Checkout adapter (test mode)
-- [ ] SQLite persistence alongside the in-memory store
+- [x] SQLite persistence alongside the in-memory store
 - [ ] End-to-end tests through a real MCP client
 
 ## Deferred, and why

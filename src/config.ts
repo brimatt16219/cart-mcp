@@ -20,6 +20,7 @@ const schema = z.object({
   ALLOWED_ORIGINS: list,
   PUBLIC_URL: z.url({ protocol: /^https?$/ }).optional(),
   PAY_PORT: port.default(0),
+  DATABASE_PATH: z.string().min(1).optional(),
   PAYMENT_PROVIDER: z.enum(['mock', 'stripe']).default('mock'),
   STRIPE_SECRET_KEY: z
     .string()
@@ -41,6 +42,8 @@ export interface Config {
   /** Port of the loopback payment page when serving MCP over stdio. 0 picks a free one. */
   payPort: number;
   payment: PaymentConfig;
+  /** SQLite file that carts, checkouts and orders are kept in. Unset keeps them in memory. */
+  databasePath?: string;
 }
 
 /** Reads configuration from environment variables, failing fast on bad values. */
@@ -50,7 +53,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new Error(`Invalid configuration:\n${z.prettifyError(parsed.error)}`);
   }
   const { HOST, PORT, ALLOWED_HOSTS, ALLOWED_ORIGINS, PUBLIC_URL, PAY_PORT } = parsed.data;
-  const { PAYMENT_PROVIDER, STRIPE_SECRET_KEY } = parsed.data;
+  const { PAYMENT_PROVIDER, STRIPE_SECRET_KEY, DATABASE_PATH } = parsed.data;
   if (PAYMENT_PROVIDER === 'stripe' && !STRIPE_SECRET_KEY) {
     throw new Error(
       'Invalid configuration:\nSTRIPE_SECRET_KEY is required when PAYMENT_PROVIDER is stripe',
@@ -67,6 +70,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       PAYMENT_PROVIDER === 'stripe' && STRIPE_SECRET_KEY
         ? { provider: 'stripe', secretKey: STRIPE_SECRET_KEY }
         : { provider: 'mock' },
+    ...(DATABASE_PATH ? { databasePath: DATABASE_PATH } : {}),
   };
 }
 

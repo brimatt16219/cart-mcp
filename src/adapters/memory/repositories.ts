@@ -76,11 +76,17 @@ export class MemoryOrderRepository implements OrderRepository {
   }
 }
 
+/** How many audit entries the in-memory log keeps before dropping the oldest. */
+const AUDIT_CAPACITY = 10_000;
+
 export class MemoryAuditLog implements AuditLog {
   readonly #entries: AuditEntry[] = [];
 
   async record(entry: AuditEntry): Promise<void> {
     this.#entries.push({ ...entry });
+    if (this.#entries.length > AUDIT_CAPACITY) {
+      this.#entries.shift();
+    }
   }
 
   /** A copy of everything recorded so far, oldest first. */
