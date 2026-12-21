@@ -1,0 +1,27 @@
+# Roadmap
+
+## First version (v0.1)
+
+The goal is a server that runs with zero setup and demonstrates the whole flow, from search to a paid order.
+
+- [ ] Project scaffold, tooling and CI
+- [ ] Domain core: money, cart, pricing, checkout state machine, with unit tests
+- [ ] Ten MCP tools over Streamable HTTP and stdio
+- [ ] Payment hand-off with the mock hosted page
+- [ ] Stripe Checkout adapter (test mode)
+- [ ] SQLite persistence alongside the in-memory store
+- [ ] End-to-end tests through a real MCP client
+
+## Deferred, and why
+
+| Item | Why it waits |
+|---|---|
+| OAuth 2.1 resource server (RFC 9728 metadata, audience validation, scopes with step-up on checkout) | Needs an external identity provider to be useful. The principal abstraction is in place from the start, so this is an adapter and middleware, not a redesign. |
+| Payment webhooks | The first version reads payment status when the agent returns. Webhooks matter when orders must complete without the agent coming back. |
+| UCP-conformant binding and `/.well-known/ucp` profile | The domain model already uses UCP vocabulary. A conformant binding adds UCP's exact tool shapes, the agent profile argument, and idempotency keys as a second tool layer over the same services. |
+| Delegated payment tokens (`complete_checkout` with an opaque credential such as a Stripe Shared Payment Token) | Needs authenticated agents and a provider preview API. It would be opt-in, and would never accept a raw card number. |
+| MCP Apps widgets for the cart and the order confirmation | An optional layer for hosts that render UI. The tools must work in text first. |
+| Postgres store | SQLite covers a single-node deployment. The repository ports make this a new adapter. |
+| Multi-currency, returns, refunds, subscriptions | Out of scope for a cart and checkout reference. |
+| Conformance suite and registry listing | Run `@modelcontextprotocol/conformance` in CI and publish a `server.json` once there is a hosted endpoint. |
+| Evaluation suite of multi-step shopping tasks | Needed before the tool surface is frozen at 1.0. |
