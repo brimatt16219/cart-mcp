@@ -85,7 +85,7 @@ Dependencies point inward. The domain imports nothing from the other layers. App
 
 **Checkout.** Created from a cart. It snapshots the cart's lines, prices them, and adds what is needed to pay: a destination (country, region, postal code), the available fulfillment options and the selected one, discount codes, tax, typed totals, a status, an expiry, and after hand-off a `continue_url`. There is at most one open checkout per cart; creating a checkout for a cart that already has one refreshes it from the cart.
 
-**Order.** Created exactly once, when a checkout's payment is confirmed. It records the lines and totals that were paid.
+**Order.** Created exactly once, when a checkout's payment is confirmed. It records the lines and totals that were paid. Creating the order empties the cart.
 
 **Messages.** Every cart and checkout response carries a `messages` array. Business outcomes such as an out-of-stock item, an adjusted quantity or an invalid discount code are reported there with a code, a JSONPath and a severity, rather than as protocol errors.
 
@@ -182,7 +182,7 @@ The model retries. Rather than ask it to mint idempotency keys, the operations a
 
 - `update_cart_items` sets absolute quantities, so repeating a call changes nothing.
 - `create_checkout` returns the cart's existing open checkout if there is one.
-- `complete_checkout` reuses the open payment session for the current checkout revision.
+- `complete_checkout` reuses the open payment session. Each session is keyed at the provider by checkout, attempt number and amount, so a call that is interrupted after the provider created the session gets the same session back on retry.
 - An order is keyed by its checkout, so a checkout can never produce two orders.
 - `cancel_checkout` on a canceled checkout returns it unchanged.
 
@@ -190,7 +190,7 @@ A UCP-conformant binding would add UCP's `idempotency-key` on top of this.
 
 ## Limits
 
-Enforced in the application layer, configurable, with conservative defaults: maximum quantity per line, maximum lines per cart, maximum cart value, and a cap on failed discount code attempts per checkout. Exceeding a limit returns a message, not a silent clamp, except for stock shortfalls, where the quantity is reduced and a `quantity_adjusted` warning says so.
+Enforced when carts and checkouts change, configurable, with conservative defaults: maximum quantity per line, maximum lines per cart, maximum cart value, and a cap on unknown discount codes tried per checkout. Exceeding a limit returns a message, not a silent clamp, except for stock shortfalls, where the quantity is reduced and a `quantity_adjusted` warning says so.
 
 ## Untrusted text
 
