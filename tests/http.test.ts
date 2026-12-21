@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig, localOrigin } from '../src/config.ts';
-import { createPaymentApp } from '../src/http/app.ts';
+import { createBuyerApp } from '../src/http/app.ts';
 import { SERVER_INFO } from '../src/info.ts';
 import type { CartOutput, CheckoutOutput } from '../src/mcp/schemas.ts';
 import { createRuntime } from '../src/runtime.ts';
@@ -132,19 +132,44 @@ describe('simulated payment page', () => {
 
   it('is served on its own for the stdio entry point, without the MCP endpoint', async () => {
     app = createTestApp();
-    const runtime = createRuntime({ publicUrl: BASE });
-    const pages = createPaymentApp({ runtime, host: '127.0.0.1' });
+    const pages = createBuyerApp({
+      runtime: createRuntime({ publicUrl: BASE }),
+      host: '127.0.0.1',
+    });
     const get = (path: string) =>
-      pages?.request(`${BASE}${path}`, { headers: { host: '127.0.0.1' } });
+      pages.request(`${BASE}${path}`, { headers: { host: '127.0.0.1' } });
 
-    expect((await get('/pay/pay_missing'))?.status).toBe(404);
-    expect((await get('/mcp'))?.status).toBe(404);
+    expect((await get('/pay/pay_missing')).status).toBe(404);
+    expect((await get('/checkout/paid')).status).toBe(200);
+    expect((await get('/mcp')).status).toBe(404);
+  });
+});
+
+describe('return pages', () => {
+  let app: TestApp;
+
+  afterEach(() => app.close());
+
+  it('tell the buyer to go back to the assistant, and change nothing', async () => {
+    app = createTestApp();
+    const paid = await app.request(`${BASE}/checkout/paid`);
+    expect(paid.status).toBe(200);
+    expect(await paid.text()).toContain('return to your assistant');
+    expect(paid.headers.get('content-security-policy')).toContain("default-src 'none'");
+
+    const notPaid = await app.request(`${BASE}/checkout/not-paid`);
+    expect(await notPaid.text()).toContain('Nothing was charged');
   });
 });
 
 describe('configuration', () => {
   it('applies defaults', () => {
-    expect(loadConfig({})).toEqual({ host: '127.0.0.1', port: 3000, payPort: 0 });
+    expect(loadConfig({})).toEqual({
+      host: '127.0.0.1',
+      port: 3000,
+      payPort: 0,
+      payment: { provider: 'mock' },
+    });
   });
 
   it('parses lists, numbers and the public URL', () => {
@@ -162,6 +187,7 @@ describe('configuration', () => {
       allowedHosts: ['shop.example', 'api.example'],
       publicUrl: 'https://shop.example',
       payPort: 4010,
+      payment: { provider: 'mock' },
     });
   });
 
@@ -170,6 +196,22 @@ describe('configuration', () => {
     expect(() => loadConfig({ PUBLIC_URL: 'javascript:alert(1)' })).toThrow(
       /Invalid configuration/,
     );
+  });
+
+  it('takes a Stripe test key, and refuses a live one or a missing one', () => {
+    expect(
+      loadConfig({ PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_abc123' }).payment,
+    ).toEqual({ provider: 'stripe', secretKey: 'sk_test_abc123' });
+    expect(() => loadConfig({ PAYMENT_PROVIDER: 'stripe' })).toThrow(
+      /STRIPE_SECRET_KEY is required/,
+    );
+    expect(() =>
+      loadConfig({ PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_live_abc123' }),
+    ).toThrow(/test-mode key/);
+    // A key alone does not switch providers.
+    expect(loadConfig({ STRIPE_SECRET_KEY: 'sk_test_abc123' }).payment).toEqual({
+      provider: 'mock',
+    });
   });
 
   it('builds a reachable origin from the bound address', () => {

@@ -5,6 +5,7 @@ import { SERVER_INFO } from '../info.ts';
 import { createServer } from '../mcp/server.ts';
 import type { Runtime } from '../runtime.ts';
 import { registerPaymentPage } from './payment-page.ts';
+import { registerReturnPages } from './return-pages.ts';
 
 export interface HttpAppOptions {
   runtime: Runtime;
@@ -35,7 +36,15 @@ function baseApp(options: Omit<HttpAppOptions, 'runtime'>): Hono {
   });
 }
 
-/** The HTTP surface: the MCP endpoint, a health check, and the simulated payment page. */
+/** Adds the pages a buyer can land on: the provider's return pages and, when payments are simulated, the payment page. */
+function registerBuyerPages(app: Hono, runtime: Runtime): void {
+  registerReturnPages(app);
+  if (runtime.mockPayments) {
+    registerPaymentPage(app, runtime.mockPayments);
+  }
+}
+
+/** The HTTP surface: the MCP endpoint, a health check, and the buyer-facing pages. */
 export function createHttpApp(options: HttpAppOptions): HttpApp {
   const { runtime } = options;
   const mcp = createMcpHandler(() =>
@@ -47,22 +56,17 @@ export function createHttpApp(options: HttpAppOptions): HttpApp {
     c.json({ status: 'ok', name: SERVER_INFO.name, version: SERVER_INFO.version }),
   );
   app.all('/mcp', (c) => mcp.fetch(c.req.raw));
-  if (runtime.mockPayments) {
-    registerPaymentPage(app, runtime.mockPayments);
-  }
+  registerBuyerPages(app, runtime);
 
   return { app, mcp };
 }
 
 /**
- * Only the simulated payment page. The stdio entry point serves this on
- * loopback so that continue_url leads somewhere, without exposing MCP over HTTP.
+ * Only the buyer-facing pages. The stdio entry point serves this on loopback so
+ * that payment links lead somewhere, without exposing MCP over HTTP.
  */
-export function createPaymentApp(options: HttpAppOptions): Hono | undefined {
-  if (!options.runtime.mockPayments) {
-    return undefined;
-  }
+export function createBuyerApp(options: HttpAppOptions): Hono {
   const app = baseApp(options);
-  registerPaymentPage(app, options.runtime.mockPayments);
+  registerBuyerPages(app, options.runtime);
   return app;
 }
