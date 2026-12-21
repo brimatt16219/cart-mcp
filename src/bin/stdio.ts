@@ -15,18 +15,19 @@ const runtime = createRuntime({
   ...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
 });
 
-// stdout carries the protocol, so diagnostics go to stderr.
-
 // Payment links have to lead somewhere a browser can open, so the buyer-facing
 // pages are served on loopback next to the stdio transport.
 const pages = createBuyerApp({ runtime, host: LOOPBACK });
 serve({ fetch: pages.fetch, hostname: LOOPBACK, port: config.payPort }, (info) => {
   const origin = config.publicUrl ?? localOrigin(LOOPBACK, info.port);
   runtime.setPublicUrl(origin);
+  // stdout carries the protocol, so diagnostics go to stderr.
   console.error(`cart-mcp buyer pages on ${origin} (payments: ${config.payment.provider})`);
-});
 
-// One local user: whoever started the process.
-serveStdio(() => createServer({ services: runtime.services, principal: 'local' }), {
-  onerror: (error) => console.error(error),
+  // The protocol starts only once the pages are reachable, so that no payment
+  // link can be handed out before its address is known. One local user:
+  // whoever started the process.
+  serveStdio(() => createServer({ services: runtime.services, principal: 'local' }), {
+    onerror: (error) => console.error(error),
+  });
 });
