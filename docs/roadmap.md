@@ -4,7 +4,7 @@
 
 The goal is a server that runs with zero setup and demonstrates the whole flow, from search to a paid order.
 
-- [ ] Project scaffold, tooling and CI
+- [x] Project scaffold, tooling and CI
 - [ ] Domain core: money, cart, pricing, checkout state machine, with unit tests
 - [ ] Ten MCP tools over Streamable HTTP and stdio
 - [ ] Payment hand-off with the mock hosted page
