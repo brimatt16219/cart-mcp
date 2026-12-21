@@ -70,7 +70,9 @@ Returns the cart: `id`, `currency`, `line_items`, `totals` (an estimated subtota
 | `cart_id` | string, optional | Omit to create a new cart. |
 | `items` | array of `{ variant_id, quantity }` | `quantity` is absolute. `0` removes the line. Variants not listed are left unchanged. |
 
-Returns the whole cart. This is deliberately not UCP's `update_cart`, which replaces the entire line list: a model that omits a line by mistake would silently delete it.
+Returns the whole cart. An open checkout does not follow cart changes by itself: call `create_checkout` again to refresh it. When an order is placed, the items that were bought are taken out of the cart and anything added later stays.
+
+This is deliberately not UCP's `update_cart`, which replaces the entire line list: a model that omits a line by mistake would silently delete it.
 
 ### `create_checkout`
 
@@ -99,7 +101,7 @@ Returns the checkout. When a payment session is open, this reads its status from
 | `fulfillment_option_id` | string, optional | One of the checkout's `fulfillment_options`. |
 | `discount_codes` | array of string, optional | Replaces the list. An empty array removes all codes. |
 
-Returns the checkout. Voids any open payment session, because the total may have changed.
+Returns the checkout. Closes any open payment session first, because the total may have changed. If the buyer's payment is already being processed and can no longer be withdrawn, the call is refused with an error.
 
 ### `complete_checkout`
 
@@ -122,7 +124,7 @@ The tool takes no payment details of any kind.
 |---|---|
 | `checkout_id` | string |
 
-Voids any open payment session and marks the checkout `canceled`. The cart is left as it was.
+Closes any open payment session and marks the checkout `canceled`. The cart is left as it was. Refused if the checkout is paid, or if a payment is being processed and can no longer be withdrawn.
 
 ### `get_order`
 

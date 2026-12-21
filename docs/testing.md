@@ -24,8 +24,21 @@ A layer rule in `biome.json` stops the domain from importing anything outside it
   pnpm dlx @modelcontextprotocol/conformance@0.2.0 server --url http://127.0.0.1:3000/mcp
   ```
 
+## Independent review
+
+Before 0.1.0 a second reviewer read the source without having written it and reproduced six defects, all now fixed with a regression test each:
+
+1. After a payment link expired or was canceled, `complete_checkout` could open a new link for a re-priced total the buyer had not been shown.
+2. Canceling or expiring a checkout could discard a payment session that the provider had not confirmed closed, so a late payment would have produced no order.
+3. Two calls about the same checkout at the same time could interleave, for example leaving a link open for a total the checkout no longer had.
+4. Product titles quoted in `messages` reached the model without being cleaned.
+5. The text cleaning missed protocol-relative and bare addresses, markdown links and images, and several kinds of invisible character.
+6. Placing an order emptied the cart, including items added after the payment link was issued.
+
+The regression tests are in `tests/app/payment-safety.test.ts`, `tests/app/concurrency.test.ts` and `tests/mcp/sanitize.test.ts`.
+
 ## Not verified
 
 - **Stripe.** The adapter has never talked to Stripe. Its requests type-check against the Stripe SDK, and its logic is tested against a fake client, but it needs a run with a real test-mode key before it is relied on.
 - **A real assistant.** The tools have been driven by MCP clients in tests, not by a model inside a host application. How well a model follows the flow, and how hosts present the payment link, has not been observed.
-- **Load and concurrency.** Nothing has been measured, and the tests are sequential.
+- **Load.** Nothing has been measured. Concurrency is tested for calls about one cart within one process, not across processes.
