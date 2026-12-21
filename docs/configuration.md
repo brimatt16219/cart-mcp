@@ -1,6 +1,6 @@
 # Configuration
 
-Everything is set through environment variables. With none set, the server runs on loopback with a demo catalog, in-memory storage and a simulated payment page.
+Everything is set through environment variables. With none set, the server runs on loopback with a demo catalog, in-memory storage and a simulated payment page. `.env.example` lists them; load a file with `node --env-file=.env dist/bin/http.js`.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -10,10 +10,17 @@ Everything is set through environment variables. With none set, the server runs 
 | `ALLOWED_ORIGINS` | none | Comma-separated hostnames accepted in the `Origin` header. |
 | `PUBLIC_URL` | the bound address | Origin buyers reach the server at, for example `https://shop.example`. Payment links and return links are built from it. Set it whenever the server is behind a proxy or bound to `0.0.0.0`. |
 | `PAY_PORT` | `0` | stdio only: port of the loopback listener that serves the buyer-facing pages. `0` picks a free one. |
+| `DATABASE_PATH` | none | SQLite file for carts, checkouts, orders and the audit log. Unset keeps them in memory. |
 | `PAYMENT_PROVIDER` | `mock` | `mock` or `stripe`. |
 | `STRIPE_SECRET_KEY` | none | Required when `PAYMENT_PROVIDER` is `stripe`. Must be a test-mode key. |
 
 Bad values stop the server at start-up with a message that names the variable.
+
+## Storage
+
+Without `DATABASE_PATH` everything lives in memory and is gone when the process stops. With it, records are kept in a SQLite file through Node's built-in `node:sqlite` driver, in write-ahead-log mode. The file and its tables are created on first start. This suits one server process; several processes or several nodes need a different store behind the same repository ports.
+
+Node versions where `node:sqlite` is still experimental print an `ExperimentalWarning` on stderr when the file is opened. It is harmless.
 
 ## Payments
 
