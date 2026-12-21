@@ -14,8 +14,3 @@ data/
 Thumbs.db
 *.log
 .claude/settings.local.json
-
-# SQLite files
-*.db
-*.db-shm
-*.db-wal
