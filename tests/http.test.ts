@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig, localOrigin } from '../src/config.ts';
 import { createBuyerApp } from '../src/http/app.ts';
@@ -239,5 +240,12 @@ describe('configuration', () => {
     expect(localOrigin('127.0.0.1', 3000)).toBe('http://127.0.0.1:3000');
     expect(localOrigin('0.0.0.0', 8080)).toBe('http://localhost:8080');
     expect(localOrigin('::1', 8080)).toBe('http://[::1]:8080');
+  });
+});
+
+describe('server info', () => {
+  it('reports the version in package.json', () => {
+    const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    expect(SERVER_INFO.version).toBe(manifest.version);
   });
 });

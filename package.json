@@ -1,6 +1,6 @@
 {
   "name": "cart-mcp",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "MCP server that lets an AI agent drive a shopping cart and checkout",
   "license": "MIT",
   "private": true,

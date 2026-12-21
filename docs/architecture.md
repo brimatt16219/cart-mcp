@@ -2,7 +2,7 @@
 
 cart-mcp is a merchant-side MCP server. An AI agent uses it to search a catalog, build a cart, turn the cart into a checkout, and hand the buyer to a hosted page to pay. The model never sees payment credentials or a street address.
 
-This document describes the target design for the first version. The research behind it is in [research/landscape.md](research/landscape.md), the individual decisions are recorded in [adr/](adr/README.md), and the tool contracts are in [tool-surface.md](tool-surface.md).
+This document describes the design of the first version. The research behind it is in [research/landscape.md](research/landscape.md), the individual decisions are recorded in [adr/](adr/README.md), and the tool contracts are in [tool-surface.md](tool-surface.md).
 
 ## Design principles
 
@@ -198,7 +198,7 @@ Product titles and descriptions come from the merchant's catalog, which in a rea
 
 ## Audit log
 
-Every state-changing call appends a record: time, principal, tool, a hash of the arguments, the affected IDs, and the resulting status and total. The log is append-only and is the answer to "what did the agent do".
+Every state-changing call appends a record: time, principal, action, the affected IDs, and the resulting status and total. The log is append-only and is the answer to "what did the agent do". It lives in memory, or in the SQLite file when one is configured.
 
 ## Transports and deployment
 

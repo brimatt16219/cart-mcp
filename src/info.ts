@@ -2,5 +2,5 @@
 export const SERVER_INFO = {
   name: 'cart-mcp',
   title: 'Cart MCP',
-  version: '0.0.0',
+  version: '0.1.0',
 } as const;
