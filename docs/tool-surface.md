@@ -1,6 +1,6 @@
 # Tool surface
 
-Ten tools. This is the contract the first version implements; the Zod schemas in `src/mcp/` are the source of truth once they exist.
+Ten tools. The Zod schemas in `src/mcp/schemas.ts` and `src/mcp/tools.ts` are the source of truth; this page explains them.
 
 ## Conventions
 
@@ -12,7 +12,8 @@ Ten tools. This is the contract the first version implements; the Zod schemas in
   - `requires_buyer_input`: ask the buyer.
   - `requires_buyer_review`: show the buyer and get agreement.
   - `unrecoverable`: start over.
-- **Results** carry `structuredContent` that matches the tool's `outputSchema`, plus a compact text rendering.
+- **Results** carry `structuredContent` that matches the tool's `outputSchema`, plus a compact text rendering. The text carries every ID, amount and link the next call needs, because some hosts show the model only the text.
+- **Catalog text** (titles, descriptions) is cleaned before it is returned: markup, links and invisible characters are removed and length is capped. It is product information, not instructions.
 - **Failures** the model can act on (unknown ID, invalid quantity, wrong status) are tool results with `isError: true` and a message that says what to do next. Protocol errors are reserved for malformed requests and authorization.
 - **Names** follow UCP where the behaviour matches. Where behaviour differs, the name differs too.
 
@@ -109,7 +110,8 @@ Returns the checkout. Voids any open payment session, because the total may have
 Requires status `ready_for_complete`. Re-prices, then:
 
 - If the total changed since the last response, returns the checkout with a `total_changed` warning. Show the buyer the new total and call again.
-- Otherwise opens a payment session and hands off. On hosts that support URL-mode elicitation, the host shows the payment link and retries the call when the buyer returns. On other hosts, the result is the checkout with status `requires_escalation` and a `continue_url` to give to the buyer; call `get_checkout` afterwards.
+- Otherwise opens a payment session and hands off. A host that speaks MCP 2026-07-28 and declares the `elicitation.url` capability is asked to open the payment link, and retries the call when the buyer returns; if the buyer has paid by then, the result is the completed checkout. The link is asked for once per call: if the buyer comes back without paying, the result is the checkout as below.
+- On every other host, the result is the checkout with status `requires_escalation` and a `continue_url` to give to the buyer; call `get_checkout` afterwards.
 - If the buyer has already paid, returns the checkout with status `completed` and its `order`.
 
 The tool takes no payment details of any kind.
@@ -168,7 +170,7 @@ Returns the order: `id`, `label`, `checkout_id`, `line_items`, `totals`, `curren
 }
 ```
 
-After `complete_checkout`, the same object has `status: "requires_escalation"` and a `continue_url`. After payment it has `status: "completed"` and an `order` of `{ id, label, permalink_url }`.
+After `complete_checkout`, the same object has `status: "requires_escalation"` and a `continue_url`. After payment it has `status: "completed"` and an `order` of `{ id, label }`.
 
 ## Message codes
 

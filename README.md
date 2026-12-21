@@ -6,7 +6,18 @@ The idea: what if the cart and checkout experience were exposed as MCP tools, so
 
 ## Status
 
-Design is complete and implementation is under way. Nothing is runnable yet. Progress is tracked in the [roadmap](docs/roadmap.md).
+The whole flow works, from search to a paid order, with a demo catalog, in-memory storage and a simulated payment page. Stripe test mode and SQLite persistence are next. Progress is tracked in the [roadmap](docs/roadmap.md).
+
+## Try it
+
+Needs Node 24 or later and pnpm.
+
+```sh
+pnpm install
+pnpm dev
+```
+
+The server listens on `http://127.0.0.1:3000/mcp`. Point an MCP host at that URL, or run it over stdio instead with `node src/bin/stdio.ts`. Then ask the assistant to find a product, add it to a cart and check out. Payment is simulated: the link the assistant gives you opens a page with a Pay button, and no money moves.
 
 ## How it works
 
