@@ -219,7 +219,7 @@ export function registerTools(server: McpServer, context: ToolContext): void {
     {
       title: 'Update cart items',
       description:
-        'Set the quantity of specific variants in a cart. Quantities are absolute, not increments: 2 means the cart holds two, and 0 removes the item. Items not listed are left as they are. Omit cart_id to start a new cart. Returns the whole cart.',
+        'Set the quantity of specific variants in a cart. Quantities are absolute, not increments: 2 means the cart holds two, and 0 removes the item. Items not listed are left as they are. Omit cart_id to start a new cart. Returns the whole cart. If the cart has an open checkout (checkout_id in the result), call create_checkout afterwards so the checkout picks up the change.',
       inputSchema: z.object({
         cart_id: id('Cart to change. Omit to create a new cart.').optional(),
         items: z

@@ -8,7 +8,14 @@ import type { Order } from '../domain/order.ts';
 import type { FulfillmentOption } from '../domain/pricing.ts';
 import type { Total } from '../domain/totals.ts';
 import type { CatalogPage } from '../ports/catalog.ts';
-import { cleanText, DESCRIPTION_MAX, SUMMARY_MAX, TITLE_MAX } from './sanitize.ts';
+import {
+  cleanImageUrl,
+  cleanText,
+  DESCRIPTION_MAX,
+  MESSAGE_MAX,
+  SUMMARY_MAX,
+  TITLE_MAX,
+} from './sanitize.ts';
 import type {
   CartOutput,
   CheckoutOutput,
@@ -36,6 +43,11 @@ interface LineSource {
   readonly imageUrl?: string;
 }
 
+function imageField(value: string | undefined): { image_url?: string } {
+  const url = cleanImageUrl(value);
+  return url ? { image_url: url } : {};
+}
+
 function presentTotal(total: Total): TotalOutput {
   return {
     type: total.type,
@@ -48,7 +60,8 @@ function presentMessage(message: Message): MessageOutput {
   return {
     type: message.type,
     code: message.code,
-    content: message.content,
+    // Messages quote product titles, so they are cleaned like any other catalog text.
+    content: cleanText(message.content, MESSAGE_MAX),
     ...(message.path ? { path: message.path } : {}),
     ...(message.type === 'error' ? { severity: message.severity } : {}),
   };
@@ -61,7 +74,7 @@ function presentLine(line: LineSource): LineItemOutput {
       id: line.variantId,
       title: cleanText(line.title, TITLE_MAX),
       price: line.unitPrice,
-      ...(line.imageUrl ? { image_url: line.imageUrl } : {}),
+      ...imageField(line.imageUrl),
     },
     quantity: line.quantity,
     totals: lineTotals(line.unitPrice, line.quantity).map(presentTotal),
@@ -155,7 +168,11 @@ function productBase(product: Product) {
     title: cleanText(product.title, TITLE_MAX),
     category: cleanText(product.category, TITLE_MAX),
     currency: product.currency,
-    price_range: { min: Math.min(...prices), max: Math.max(...prices) },
+    // A product with no variants cannot be bought; it still has to be describable.
+    price_range:
+      prices.length > 0
+        ? { min: Math.min(...prices), max: Math.max(...prices) }
+        : { min: 0, max: 0 },
     in_stock: product.variants.some((variant) => variant.available > 0),
     variants: product.variants.map(presentVariant),
   };
@@ -169,7 +186,7 @@ export function presentProduct(product: Product): ProductOutput {
   return {
     ...productBase(product),
     description: cleanText(product.description, DESCRIPTION_MAX),
-    ...(product.imageUrl ? { image_url: product.imageUrl } : {}),
+    ...imageField(product.imageUrl),
   };
 }
 
@@ -226,7 +243,11 @@ export function cartText(cart: CartOutput): string {
       cart.totals.filter((total) => total.type === 'subtotal'),
       cart.currency,
     ).map((line) => `${line} (before discounts, shipping and tax)`),
-    ...(cart.checkout_id ? [`Open checkout: ${cart.checkout_id}`] : []),
+    ...(cart.checkout_id
+      ? [
+          `Open checkout: ${cart.checkout_id}. It does not follow cart changes by itself: call create_checkout to bring it up to date.`,
+        ]
+      : []),
     ...messagesText(cart.messages),
   ].join('\n');
 }
