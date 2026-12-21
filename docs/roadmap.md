@@ -10,7 +10,7 @@ The goal is a server that runs with zero setup and demonstrates the whole flow, 
 - [x] Payment hand-off with the mock hosted page
 - [x] Stripe Checkout adapter (test mode)
 - [x] SQLite persistence alongside the in-memory store
-- [ ] End-to-end tests through a real MCP client
+- [x] End-to-end tests through a real MCP client
 
 ## Deferred, and why
 
@@ -25,5 +25,5 @@ The goal is a server that runs with zero setup and demonstrates the whole flow, 
 | MCP Apps widgets for the cart and the order confirmation | An optional layer for hosts that render UI. The tools must work in text first. |
 | Postgres store | SQLite covers a single-node deployment. The repository ports make this a new adapter. |
 | Multi-currency, returns, refunds, subscriptions | Out of scope for a cart and checkout reference. |
-| Conformance suite and registry listing | Run `@modelcontextprotocol/conformance` in CI and publish a `server.json` once there is a hosted endpoint. |
+| Conformance suite in CI, and a registry listing | A manual run of `@modelcontextprotocol/conformance` 0.2.0 against the HTTP server passes every check that applies to it; see [Testing](testing.md). Running it in CI needs a baseline file for the scenarios that expect the suite's own fixture tools. A `server.json` waits for a hosted endpoint. |
 | Evaluation suite of multi-step shopping tasks | Needed before the tool surface is frozen at 1.0. |
