@@ -50,6 +50,8 @@ export interface PaymentRef {
   readonly url: string;
   readonly amount: Minor;
   readonly expiresAt: string;
+  /** Which payment attempt on this checkout the session belongs to, counting from 1. */
+  readonly attempt: number;
 }
 
 export interface Checkout {
@@ -69,6 +71,8 @@ export interface Checkout {
   readonly quotedTotal: Minor;
   readonly messages: readonly Message[];
   readonly payment?: PaymentRef;
+  /** How many payment sessions have been opened for this checkout so far. */
+  readonly paymentAttempts: number;
   readonly orderId?: string;
   readonly expiresAt: string;
   readonly createdAt: string;
@@ -294,7 +298,16 @@ export function startPayment(checkout: Checkout, payment: PaymentRef, now: strin
       'The payment session amount does not match the checkout total.',
     );
   }
-  return { ...checkout, status: 'requires_escalation', payment, updatedAt: now };
+  if (payment.attempt <= checkout.paymentAttempts) {
+    throw new DomainError('invalid_state', 'The payment session belongs to an earlier attempt.');
+  }
+  return {
+    ...checkout,
+    status: 'requires_escalation',
+    payment,
+    paymentAttempts: payment.attempt,
+    updatedAt: now,
+  };
 }
 
 /** Drops an open payment session so the checkout can be changed again. */

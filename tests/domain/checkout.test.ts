@@ -56,6 +56,7 @@ function checkout(overrides: Partial<Checkout> = {}): Checkout {
     totals: evaluation.totals,
     quotedTotal: evaluation.total,
     messages: [],
+    paymentAttempts: 0,
     expiresAt: '2026-12-20T18:00:00.000Z',
     createdAt: NOW,
     updatedAt: NOW,
@@ -69,6 +70,7 @@ function paymentFor(target: Checkout): PaymentRef {
     url: 'https://pay.example/pay_1',
     amount: target.quotedTotal,
     expiresAt: '2026-12-20T13:00:00.000Z',
+    attempt: target.paymentAttempts + 1,
   };
 }
 
@@ -237,6 +239,19 @@ describe('state machine', () => {
     const ready = checkout();
     const wrong = { ...paymentFor(ready), amount: ready.quotedTotal - 1 };
     expect(() => startPayment(ready, wrong, LATER)).toThrow(/does not match/);
+  });
+
+  it('counts payment attempts and refuses a session from an earlier one', () => {
+    const ready = checkout();
+    const first = startPayment(ready, paymentFor(ready), LATER);
+    expect(first.paymentAttempts).toBe(1);
+
+    const reopened = voidPayment(first, LATER);
+    expect(reopened.paymentAttempts).toBe(1);
+    expect(() => startPayment(reopened, { ...paymentFor(ready), attempt: 1 }, LATER)).toThrow(
+      /earlier attempt/,
+    );
+    expect(startPayment(reopened, paymentFor(reopened), LATER).paymentAttempts).toBe(2);
   });
 
   it('refuses to confirm a payment of the wrong amount', () => {
