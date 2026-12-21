@@ -9,6 +9,7 @@ import {
 } from './adapters/memory/repositories.ts';
 import { MockPaymentProvider } from './adapters/payment/mock.ts';
 import { createStripeClient, StripePaymentProvider } from './adapters/payment/stripe.ts';
+import { openSqliteStore } from './adapters/sqlite/store.ts';
 import { randomIds, systemClock } from './adapters/system/index.ts';
 import { type CartService, createCartService } from './app/cart-service.ts';
 import { type CatalogService, createCatalogService } from './app/catalog-service.ts';
@@ -36,6 +37,8 @@ export interface Runtime {
   readonly mockPayments?: MockPaymentProvider;
   /** Sets the origin that buyer-facing links are built from, once it is known. */
   setPublicUrl(url: string): void;
+  /** Releases what the adapters hold open, such as the database file. */
+  close(): void;
 }
 
 export interface RuntimeOptions {
@@ -43,6 +46,8 @@ export interface RuntimeOptions {
   readonly publicUrl?: string;
   /** How buyers pay. Simulated unless Stripe is configured. */
   readonly payment?: PaymentConfig;
+  /** SQLite file to keep carts, checkouts and orders in. Kept in memory when unset. */
+  readonly databasePath?: string;
   /** Replaces any of the default adapters. Used by tests and by other entry points. */
   readonly overrides?: Partial<Dependencies>;
 }
@@ -71,18 +76,20 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
     throw new Error('No payment provider is configured');
   }
 
+  const database = options.databasePath ? openSqliteStore(options.databasePath) : undefined;
+
   const deps: Dependencies = {
     catalog: new StaticCatalog(DEMO_PRODUCTS),
-    carts: new MemoryCartRepository(),
-    checkouts: new MemoryCheckoutRepository(),
-    orders: new MemoryOrderRepository(),
+    carts: database?.carts ?? new MemoryCartRepository(),
+    checkouts: database?.checkouts ?? new MemoryCheckoutRepository(),
+    orders: database?.orders ?? new MemoryOrderRepository(),
     payments,
     tax: demoTax,
     fulfillment: demoFulfillment,
     discounts: new StaticDiscounts(DEMO_DISCOUNTS),
     clock,
     ids: randomIds,
-    audit: new MemoryAuditLog(),
+    audit: database?.audit ?? new MemoryAuditLog(),
     settings: {
       limits: DEFAULT_LIMITS,
       defaultCurrency: 'USD',
@@ -101,6 +108,9 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
     ...(mockPayments ? { mockPayments } : {}),
     setPublicUrl(url) {
       publicUrl = url.replace(/\/+$/, '');
+    },
+    close() {
+      database?.close();
     },
   };
 }
