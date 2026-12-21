@@ -8,7 +8,7 @@ import {
 } from '../domain/cart.ts';
 import { DomainError } from '../domain/errors.ts';
 import type { Message } from '../domain/messages.ts';
-import { type Dependencies, lookupFor, recordAudit } from './dependencies.ts';
+import { cartLock, type Dependencies, lookupFor, recordAudit } from './dependencies.ts';
 
 export interface CartResult {
   readonly cart: Cart;
@@ -57,6 +57,39 @@ export function createCartService(deps: Dependencies): CartService {
     };
   }
 
+  async function applyUpdates(
+    owner: string,
+    cartId: string | undefined,
+    updates: readonly ItemUpdate[],
+  ): Promise<CartResult> {
+    const existing = cartId === undefined ? undefined : await load(owner, cartId);
+    const lookup = await lookupFor(deps.catalog, [
+      ...(existing?.lines.map((line) => line.variantId) ?? []),
+      ...updates.map((update) => update.variantId),
+    ]);
+
+    const now = deps.clock.now();
+    const cart =
+      existing ??
+      emptyCart({
+        id: deps.ids.next('cart'),
+        owner,
+        // A new cart takes the currency of the first item that resolves.
+        currency:
+          updates.map((update) => lookup(update.variantId)?.currency).find(Boolean) ??
+          deps.settings.defaultCurrency,
+        now,
+      });
+
+    const change = applyItemUpdates(cart, updates, lookup, deps.settings.limits, now);
+    await deps.carts.save(change.cart);
+    await recordAudit(deps, owner, existing ? 'cart.update_items' : 'cart.create', {
+      cartId: change.cart.id,
+      detail: `${change.cart.lines.length} lines`,
+    });
+    return result(change.cart, lookup, change.messages);
+  }
+
   return {
     async get(owner, cartId) {
       const cart = await load(owner, cartId);
@@ -67,33 +100,12 @@ export function createCartService(deps: Dependencies): CartService {
       return result(cart, lookup, []);
     },
 
-    async updateItems(owner, cartId, updates) {
-      const existing = cartId === undefined ? undefined : await load(owner, cartId);
-      const lookup = await lookupFor(deps.catalog, [
-        ...(existing?.lines.map((line) => line.variantId) ?? []),
-        ...updates.map((update) => update.variantId),
-      ]);
-
-      const now = deps.clock.now();
-      const cart =
-        existing ??
-        emptyCart({
-          id: deps.ids.next('cart'),
-          owner,
-          // A new cart takes the currency of the first item that resolves.
-          currency:
-            updates.map((update) => lookup(update.variantId)?.currency).find(Boolean) ??
-            deps.settings.defaultCurrency,
-          now,
-        });
-
-      const change = applyItemUpdates(cart, updates, lookup, deps.settings.limits, now);
-      await deps.carts.save(change.cart);
-      await recordAudit(deps, owner, existing ? 'cart.update_items' : 'cart.create', {
-        cartId: change.cart.id,
-        detail: `${change.cart.lines.length} lines`,
-      });
-      return result(change.cart, lookup, change.messages);
+    updateItems(owner, cartId, updates) {
+      if (cartId === undefined) {
+        return applyUpdates(owner, undefined, updates);
+      }
+      // Placing an order adjusts the cart too, so both happen under the cart's lock.
+      return deps.locks.run(cartLock(owner, cartId), () => applyUpdates(owner, cartId, updates));
     },
   };
 }

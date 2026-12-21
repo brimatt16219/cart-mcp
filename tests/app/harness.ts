@@ -7,6 +7,7 @@ import {
   MemoryOrderRepository,
 } from '../../src/adapters/memory/repositories.ts';
 import { MockPaymentProvider } from '../../src/adapters/payment/mock.ts';
+import { createProcessLocks } from '../../src/adapters/system/index.ts';
 import { type CartService, createCartService } from '../../src/app/cart-service.ts';
 import { type CheckoutService, createCheckoutService } from '../../src/app/checkout-service.ts';
 import type { Dependencies, Settings } from '../../src/app/dependencies.ts';
@@ -112,6 +113,7 @@ export function createHarness(overrides: Partial<Dependencies> = {}): Harness {
     clock,
     ids: sequentialIds(),
     audit,
+    locks: createProcessLocks(),
     settings,
     ...overrides,
   };

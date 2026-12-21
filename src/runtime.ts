@@ -10,7 +10,7 @@ import {
 import { MockPaymentProvider } from './adapters/payment/mock.ts';
 import { createStripeClient, StripePaymentProvider } from './adapters/payment/stripe.ts';
 import { openSqliteStore } from './adapters/sqlite/store.ts';
-import { randomIds, systemClock } from './adapters/system/index.ts';
+import { createProcessLocks, randomIds, systemClock } from './adapters/system/index.ts';
 import { type CartService, createCartService } from './app/cart-service.ts';
 import { type CatalogService, createCatalogService } from './app/catalog-service.ts';
 import { type CheckoutService, createCheckoutService } from './app/checkout-service.ts';
@@ -90,6 +90,7 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
     clock,
     ids: randomIds,
     audit: database?.audit ?? new MemoryAuditLog(),
+    locks: createProcessLocks(),
     settings: {
       limits: DEFAULT_LIMITS,
       defaultCurrency: 'USD',

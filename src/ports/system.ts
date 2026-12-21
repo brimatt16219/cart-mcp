@@ -28,6 +28,14 @@ export interface AuditEntry {
   readonly detail?: string;
 }
 
+/**
+ * Runs one task at a time for each key. The services use it so that two calls
+ * about the same cart cannot interleave their reads and writes.
+ */
+export interface Locks {
+  run<T>(key: string, task: () => Promise<T>): Promise<T>;
+}
+
 /** An append-only record of every state-changing call. */
 export interface AuditLog {
   record(entry: AuditEntry): Promise<void>;
