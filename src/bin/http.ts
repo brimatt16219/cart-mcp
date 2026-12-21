@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 import { serve } from '@hono/node-server';
-import { loadConfig } from '../config.ts';
+import { loadConfig, localOrigin } from '../config.ts';
 import { createHttpApp } from '../http/app.ts';
+import { createRuntime } from '../runtime.ts';
 
 const config = loadConfig();
-const { app, mcp } = createHttpApp(config);
+const runtime = createRuntime(config.publicUrl ? { publicUrl: config.publicUrl } : {});
+const { app, mcp } = createHttpApp({ ...config, runtime });
 
 const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) => {
-  console.error(`cart-mcp listening on http://${config.host}:${info.port}/mcp`);
+  const origin = config.publicUrl ?? localOrigin(config.host, info.port);
+  runtime.setPublicUrl(origin);
+  console.error(`cart-mcp listening on ${origin}/mcp`);
 });
 
 async function shutdown(): Promise<void> {
