@@ -8,12 +8,15 @@ import {
   MemoryOrderRepository,
 } from './adapters/memory/repositories.ts';
 import { MockPaymentProvider } from './adapters/payment/mock.ts';
+import { createStripeClient, StripePaymentProvider } from './adapters/payment/stripe.ts';
 import { randomIds, systemClock } from './adapters/system/index.ts';
 import { type CartService, createCartService } from './app/cart-service.ts';
 import { type CatalogService, createCatalogService } from './app/catalog-service.ts';
 import { type CheckoutService, createCheckoutService } from './app/checkout-service.ts';
 import type { Dependencies } from './app/dependencies.ts';
+import type { PaymentConfig } from './config.ts';
 import { DEFAULT_LIMITS } from './domain/limits.ts';
+import { SERVER_INFO } from './info.ts';
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -38,6 +41,8 @@ export interface Runtime {
 export interface RuntimeOptions {
   /** Origin that buyer-facing links are built from, for example "http://127.0.0.1:3000". */
   readonly publicUrl?: string;
+  /** How buyers pay. Simulated unless Stripe is configured. */
+  readonly payment?: PaymentConfig;
   /** Replaces any of the default adapters. Used by tests and by other entry points. */
   readonly overrides?: Partial<Dependencies>;
 }
@@ -46,10 +51,22 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
   let publicUrl = (options.publicUrl ?? 'http://127.0.0.1:3000').replace(/\/+$/, '');
 
   const clock = options.overrides?.clock ?? systemClock;
-  const mockPayments = options.overrides?.payments
-    ? undefined
-    : new MockPaymentProvider({ clock, baseUrl: () => publicUrl });
-  const payments = options.overrides?.payments ?? mockPayments;
+  const baseUrl = (): string => publicUrl;
+  const useStripe = options.payment?.provider === 'stripe' ? options.payment : undefined;
+  const mockPayments =
+    options.overrides?.payments || useStripe
+      ? undefined
+      : new MockPaymentProvider({ clock, baseUrl });
+  const payments =
+    options.overrides?.payments ??
+    mockPayments ??
+    (useStripe
+      ? new StripePaymentProvider({
+          client: createStripeClient(useStripe.secretKey, SERVER_INFO.version),
+          clock,
+          baseUrl,
+        })
+      : undefined);
   if (!payments) {
     throw new Error('No payment provider is configured');
   }

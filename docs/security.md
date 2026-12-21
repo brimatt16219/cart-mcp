@@ -59,13 +59,13 @@ A product description, or text elsewhere in the conversation, tells the model to
 - A payment session is created for an exact amount, and the order is only created when the provider reports that amount paid.
 - Any change to the checkout voids an open payment session.
 
-### `requestState` is tampered with
+### The host lies about the buyer's answer
 
-The state handed to the client during the input-required flow comes back from the client, so it is treated as attacker-controlled.
+In the input-required flow the host reports whether the buyer accepted the payment link, and that report is attacker-controlled.
 
-- It is signed with a server-side key and carries an expiry.
-- It contains only the checkout ID and the payment session ID. The server reloads both from its own store and checks ownership.
-- It is not the record of payment. The provider's reported status is.
+- It is never the record of payment. The server ignores what the answer says and reads the payment session's status from the provider.
+- The flow carries no `requestState`: there is nothing for a client to tamper with, because everything the retry needs is in the server's own store, looked up by owner and checkout ID.
+- The same holds for the pages a provider redirects the buyer to after paying. They carry no data and change nothing.
 
 ### The payment link is used for phishing
 
@@ -85,7 +85,7 @@ These are outside what the first version enforces:
 - **TLS.** Terminate HTTPS in front of the server.
 - **`Host` and `Origin` validation.** The SDK handler does not do this. The HTTP app validates `Origin` against an allow-list when one is configured; set it for any browser-reachable deployment.
 - **Rate limiting.** Apply per-client limits at the edge.
-- **Secrets.** The signing key and any Stripe key come from the environment and are never logged.
+- **Secrets.** The Stripe key comes from the environment, is never logged and is never returned by a tool. Only test-mode keys are accepted.
 
 ## Reporting a vulnerability
 
