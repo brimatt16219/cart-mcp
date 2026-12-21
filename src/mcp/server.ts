@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import { SERVER_INFO } from '../info.ts';
+import { registerTools, type ToolContext } from './tools.ts';
 
 /**
  * Guidance sent to the model with the server's capabilities.
@@ -16,11 +17,14 @@ export const INSTRUCTIONS = [
 
 /**
  * Builds a server instance. Called once per HTTP request and once per stdio
- * connection, so it must be cheap and must not hold state of its own.
+ * connection, so it is cheap and holds no state of its own: everything lasting
+ * lives behind the services in the context.
  */
-export function createServer(): McpServer {
-  return new McpServer(SERVER_INFO, {
+export function createServer(context: ToolContext): McpServer {
+  const server = new McpServer(SERVER_INFO, {
     capabilities: { tools: {} },
     instructions: INSTRUCTIONS,
   });
+  registerTools(server, context);
+  return server;
 }

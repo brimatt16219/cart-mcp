@@ -73,7 +73,7 @@ Dependencies point inward. The domain imports nothing from the other layers. App
 | Application | `src/app/` | Use cases: load, apply domain logic, persist, audit. Enforces ownership and limits. |
 | Adapters | `src/adapters/` | Implementations of ports. |
 | MCP | `src/mcp/` | Tool definitions, Zod schemas, result presenters, the input-required payment flow, server instructions. |
-| Entry | `src/http/`, `src/bin/` | HTTP app, stdio entry, configuration, wiring. |
+| Entry | `src/http/`, `src/bin/`, `src/runtime.ts` | HTTP app with the simulated payment page, stdio entry, configuration. `runtime.ts` is the composition root: the only module that chooses adapters. |
 
 ## Domain model
 
