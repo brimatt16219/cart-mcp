@@ -178,7 +178,10 @@ After `complete_checkout`, the same object has `status: "requires_escalation"` a
 | `missing_fulfillment_option` | error | `recoverable` | Destination set but no option selected. |
 | `destination_not_served` | error | `requires_buyer_input` | No fulfillment options for the destination. |
 | `empty_cart` | error | `recoverable` | Checkout has no purchasable lines. |
-| `out_of_stock` | error | `requires_buyer_review` | A line's variant has no stock. |
+| `unknown_item` | error | `recoverable` | A variant ID that does not exist, or one sold in another currency. |
+| `invalid_quantity` | error | `recoverable` | A quantity that is negative or not a whole number. |
+| `out_of_stock` | error | `requires_buyer_review` | Cart tools: the variant has no stock, so it was not added, or a cart line is no longer sold. |
+| `out_of_stock` | warning | | Checkout tools: a line was no longer available and was left out of the checkout. |
 | `quantity_adjusted` | warning | | Quantity reduced to available stock or to the per-line limit. |
 | `price_changed` | warning | | A line's price differs from when it was added. |
 | `total_changed` | warning | | Total differs from the last response; completion was not started. |
