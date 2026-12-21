@@ -24,7 +24,8 @@ A product description, or text elsewhere in the conversation, tells the model to
 
 ### Catalog text carries instructions
 
-- Presenters strip markup and control characters and cap the length of merchant text.
+- Presenters remove markup, markdown links and images, anything that reads as an address, and invisible characters (including Unicode tag characters) from merchant text, and cap its length. This applies to titles, descriptions, and the messages that quote titles.
+- This is filtering, not proof. Plain-language instructions in a product description still reach the model as product text; the defence against them is the next two points.
 - Merchant text appears only in data fields of tool results, never in tool descriptions or server instructions.
 - No tool returns personal data or payment data, so an injected instruction has nothing sensitive to exfiltrate through this server.
 
@@ -55,9 +56,10 @@ A product description, or text elsewhere in the conversation, tells the model to
 ### The price changes after the buyer agreed
 
 - Totals are recomputed on every checkout call.
-- If the total differs from the last response, `complete_checkout` returns a `total_changed` warning and does not start payment.
+- If the total differs from the last response, `complete_checkout` returns a `total_changed` warning and does not start payment. This holds when an earlier payment link expired or was canceled in between: the comparison is with the total last returned to the caller, not with one the server computed during the same call.
 - A payment session is created for an exact amount, and the order is only created when the provider reports that amount paid.
-- Any change to the checkout voids an open payment session.
+- Any change to the checkout closes an open payment session first, and confirms with the provider that it is closed. If a payment is already on its way, the change is refused.
+- Calls about the same cart run one at a time, so a parallel update cannot slip between pricing and payment. See [Concurrency](architecture.md#concurrency).
 
 ### The host lies about the buyer's answer
 
@@ -85,6 +87,7 @@ These are outside what the first version enforces:
 - **TLS.** Terminate HTTPS in front of the server.
 - **`Host` and `Origin` validation.** The SDK handler does not do this. The HTTP app validates `Origin` against an allow-list when one is configured; set it for any browser-reachable deployment.
 - **Rate limiting.** Apply per-client limits at the edge.
+- **One process per store.** The per-cart lock is in-process. Do not run several server processes against one SQLite file.
 - **Secrets.** The Stripe key comes from the environment, is never logged and is never returned by a tool. Only test-mode keys are accepted.
 
 ## Reporting a vulnerability

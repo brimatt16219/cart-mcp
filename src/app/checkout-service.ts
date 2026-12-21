@@ -23,7 +23,7 @@ import {
   merchandiseSubtotal,
   normalizeDiscountCode,
 } from '../domain/pricing.ts';
-import { type Dependencies, lookupFor, recordAudit } from './dependencies.ts';
+import { cartLock, type Dependencies, lookupFor, recordAudit } from './dependencies.ts';
 
 export interface CheckoutPatch {
   readonly destination?: Destination;
@@ -81,6 +81,14 @@ interface Settled {
   readonly note?: Message;
 }
 
+interface Current extends Settled {
+  /**
+   * The total in the last response the caller received, read before this call
+   * re-priced anything. Payment may only start for a checkout at this total.
+   */
+  readonly shownTotal: Minor;
+}
+
 function withNote(settled: Settled): Checkout {
   return settled.note
     ? { ...settled.checkout, messages: [...settled.checkout.messages, settled.note] }
@@ -115,10 +123,7 @@ export function createCheckoutService(deps: Dependencies): CheckoutService {
    * Re-prices a checkout that is still being prepared against the catalog,
    * shipping rates, tax and discount rules as they are now, and stores it.
    */
-  async function reevaluate(
-    checkout: Checkout,
-    inputs: Inputs,
-  ): Promise<{ checkout: Checkout; previousTotal: Minor }> {
+  async function reevaluate(checkout: Checkout, inputs: Inputs): Promise<{ checkout: Checkout }> {
     const lookup = await lookupFor(
       deps.catalog,
       inputs.lineInputs.map((line) => line.variantId),
@@ -208,7 +213,7 @@ export function createCheckoutService(deps: Dependencies): CheckoutService {
       now(),
     );
     await deps.checkouts.save(revised);
-    return { checkout: revised, previousTotal: checkout.quotedTotal };
+    return { checkout: revised };
   }
 
   /** Writes the order for a checkout whose payment is confirmed. Safe to repeat. */
@@ -223,9 +228,17 @@ export function createCheckoutService(deps: Dependencies): CheckoutService {
     const done = completeWithOrder(checkout, order.id, now());
     await deps.checkouts.save(done);
 
+    // Take what was bought out of the cart. Anything added since the checkout was
+    // last refreshed was not part of the order, so it stays. This is the last step
+    // and runs once: a completed checkout is never finalized again.
     const cart = await deps.carts.get(checkout.owner, checkout.cartId);
     if (cart) {
-      await deps.carts.save({ ...cart, lines: [], updatedAt: now() });
+      const bought = new Map(checkout.lines.map((line) => [line.variantId, line.quantity]));
+      const lines = cart.lines.flatMap((line) => {
+        const left = line.quantity - (bought.get(line.variantId) ?? 0);
+        return left > 0 ? [{ ...line, quantity: left }] : [];
+      });
+      await deps.carts.save({ ...cart, lines, updatedAt: now() });
     }
     await recordAudit(deps, checkout.owner, 'checkout.completed', {
       cartId: checkout.cartId,
@@ -276,8 +289,7 @@ export function createCheckoutService(deps: Dependencies): CheckoutService {
     };
   }
 
-  /** Loads a checkout, settles any payment, and cancels it if its time is up. */
-  async function current(owner: string, checkoutId: string): Promise<Settled> {
+  async function load(owner: string, checkoutId: string): Promise<Checkout> {
     const found = await deps.checkouts.get(owner, checkoutId);
     if (!found) {
       throw new DomainError(
@@ -285,20 +297,47 @@ export function createCheckoutService(deps: Dependencies): CheckoutService {
         `No checkout has the ID "${checkoutId}". Create one with create_checkout.`,
       );
     }
+    return found;
+  }
+
+  /**
+   * Runs a task on a checkout while holding its cart's lock, so that two calls
+   * about the same cart or checkout cannot interleave. The task loads the
+   * checkout again itself: what was read to find the lock may be out of date.
+   */
+  async function locked<T>(owner: string, checkoutId: string, task: () => Promise<T>): Promise<T> {
+    const { cartId } = await load(owner, checkoutId);
+    return deps.locks.run(cartLock(owner, cartId), task);
+  }
+
+  /** Loads a checkout, settles any payment, and cancels it if its time is up. */
+  async function current(owner: string, checkoutId: string): Promise<Current> {
+    const found = await load(owner, checkoutId);
+    const shownTotal = found.quotedTotal;
     const settled = await settle(found);
     if (!isExpired(settled.checkout, now())) {
-      return settled;
+      return { ...settled, shownTotal };
     }
-    if (settled.checkout.payment) {
-      await deps.payments.expireSession(settled.checkout.payment.sessionId);
+
+    let checkout = settled.checkout;
+    if (checkout.status === 'requires_escalation' && checkout.payment) {
+      // Close the session, then read it again: the checkout is only canceled once
+      // the provider confirms that the session can no longer be paid.
+      await deps.payments.expireSession(checkout.payment.sessionId);
+      const after = await settle(checkout);
+      if (after.checkout.status === 'requires_escalation' || isTerminal(after.checkout.status)) {
+        // Paid at the last moment, or a payment is still being processed.
+        return { ...after, shownTotal };
+      }
+      checkout = after.checkout;
     }
-    const expired = cancel(settled.checkout, now());
+    const expired = cancel(checkout, now());
     await deps.checkouts.save(expired);
     await recordAudit(deps, owner, 'checkout.expired', {
       checkoutId: expired.id,
       status: expired.status,
     });
-    return { checkout: expired };
+    return { checkout: expired, shownTotal };
   }
 
   /**
@@ -312,7 +351,16 @@ export function createCheckoutService(deps: Dependencies): CheckoutService {
     }
     await deps.payments.expireSession(checkout.payment.sessionId);
     // Read the session again: a payment may have landed just before it was closed.
-    return (await settle(checkout)).checkout;
+    const after = (await settle(checkout)).checkout;
+    if (after.status === 'requires_escalation') {
+      // The provider would not close the session, so a payment is on its way.
+      // Dropping the session now could take the buyer's money and lose the order.
+      throw new DomainError(
+        'invalid_state',
+        'A payment for this checkout is being processed and can no longer be withdrawn. Call get_checkout to see whether it went through.',
+      );
+    }
+    return after;
   }
 
   function assertEditable(checkout: Checkout): void {
@@ -330,200 +378,221 @@ export function createCheckoutService(deps: Dependencies): CheckoutService {
     }
   }
 
-  return {
-    async create(owner, cartId, patch = {}) {
-      const cart = await deps.carts.get(owner, cartId);
-      if (!cart) {
-        throw new DomainError(
-          'not_found',
-          `No cart has the ID "${cartId}". Build one with update_cart_items first.`,
-        );
-      }
-
-      const open = await deps.checkouts.findOpenByCart(owner, cartId);
-      const existing = open ? await release((await current(owner, open.id)).checkout) : undefined;
-      if (existing?.status === 'completed') {
-        return existing;
-      }
-
-      const createdAt = now();
-      const base: Checkout =
-        existing && !isTerminal(existing.status)
-          ? existing
-          : {
-              id: deps.ids.next('chk'),
-              owner,
-              cartId,
-              currency: cart.currency,
-              status: 'incomplete',
-              lines: [],
-              fulfillmentOptions: [],
-              discountCodes: [],
-              failedDiscountAttempts: 0,
-              totals: [
-                { type: 'subtotal', amount: 0 },
-                { type: 'total', amount: 0 },
-              ],
-              quotedTotal: 0,
-              messages: [],
-              paymentAttempts: 0,
-              expiresAt: after(deps.settings.checkoutTtlMs),
-              createdAt,
-              updatedAt: createdAt,
-            };
-
-      const destination = patch.destination
-        ? normalizeDestination(patch.destination)
-        : base.destination;
-      const { checkout } = await reevaluate(base, {
-        lineInputs: cart.lines,
-        ...(destination ? { destination } : {}),
-        ...(base.selectedFulfillmentOptionId
-          ? { selectedFulfillmentOptionId: base.selectedFulfillmentOptionId }
-          : {}),
-        discountCodes: patch.discountCodes ?? base.discountCodes,
-        codesSubmitted: patch.discountCodes !== undefined,
-      });
-      await recordAudit(deps, owner, base === existing ? 'checkout.refresh' : 'checkout.create', {
-        cartId,
-        checkoutId: checkout.id,
-        status: checkout.status,
-        total: checkout.quotedTotal,
-      });
-      return checkout;
-    },
-
-    async get(owner, checkoutId) {
-      const settled = await current(owner, checkoutId);
-      const { status } = settled.checkout;
-      if (status !== 'incomplete' && status !== 'ready_for_complete') {
-        return withNote(settled);
-      }
-      const { checkout } = await reevaluate(settled.checkout, storedInputs(settled.checkout));
-      return withNote({ ...settled, checkout });
-    },
-
-    async update(owner, checkoutId, patch) {
-      const checkout = await release((await current(owner, checkoutId)).checkout);
-      assertEditable(checkout);
-
-      const destination = patch.destination
-        ? normalizeDestination(patch.destination)
-        : checkout.destination;
-      const selected = patch.fulfillmentOptionId ?? checkout.selectedFulfillmentOptionId;
-      const { checkout: updated } = await reevaluate(checkout, {
-        lineInputs: checkout.lines,
-        ...(destination ? { destination } : {}),
-        ...(selected ? { selectedFulfillmentOptionId: selected } : {}),
-        discountCodes: patch.discountCodes ?? checkout.discountCodes,
-        codesSubmitted: patch.discountCodes !== undefined,
-      });
-      await recordAudit(deps, owner, 'checkout.update', {
-        checkoutId,
-        status: updated.status,
-        total: updated.quotedTotal,
-      });
-      return updated;
-    },
-
-    async complete(owner, checkoutId) {
-      const settled = await current(owner, checkoutId);
-      const before = settled.checkout;
-
-      if (before.status === 'completed') {
-        const order = before.orderId ? await deps.orders.get(owner, before.orderId) : undefined;
-        return { checkout: before, outcome: 'completed', ...(order ? { order } : {}) };
-      }
-      if (before.status === 'requires_escalation' || before.status === 'complete_in_progress') {
-        return { checkout: withNote(settled), outcome: 'payment_pending' };
-      }
-      assertEditable(before);
-
-      const { checkout: fresh, previousTotal } = await reevaluate(before, storedInputs(before));
-      if (fresh.status !== 'ready_for_complete' || !fresh.destination) {
-        return { checkout: fresh, outcome: 'not_ready' };
-      }
-      // Payment only starts for a checkout the caller has already seen in this exact state.
-      if (before.status !== 'ready_for_complete' || fresh.quotedTotal !== previousTotal) {
-        return {
-          checkout: withNote({
-            checkout: fresh,
-            note: warningMessage(
-              'total_changed',
-              'The checkout changed since it was last shown. Show the buyer the current total, then call complete_checkout again.',
-              '$.totals',
-            ),
-          }),
-          outcome: 'changed',
-        };
-      }
-
-      const paymentExpiry = [after(deps.settings.paymentTtlMs), fresh.expiresAt].sort()[0];
-      const destinationCountry = fresh.destination.country;
-      const openSession = (attempt: number) =>
-        deps.payments.createSession({
-          checkoutId: fresh.id,
-          amount: fresh.quotedTotal,
-          currency: fresh.currency,
-          lines: fresh.lines.map((line) => ({
-            title: line.title,
-            unitPrice: line.unitPrice,
-            quantity: line.quantity,
-          })),
-          totals: fresh.totals,
-          destinationCountry,
-          expiresAt: paymentExpiry ?? fresh.expiresAt,
-          // Names this attempt at this amount. If saving the checkout fails after the
-          // session is created, the retry gets the same session back instead of a second one.
-          idempotencyKey: `${fresh.id}:${attempt}:${fresh.quotedTotal}`,
-        });
-
-      let attempt = fresh.paymentAttempts + 1;
-      let session = await openSession(attempt);
-      if (session.status !== 'open') {
-        // A leftover from an interrupted earlier call that can no longer be paid.
-        attempt += 1;
-        session = await openSession(attempt);
-      }
-      const escalated = startPayment(
-        fresh,
-        {
-          sessionId: session.id,
-          url: session.url,
-          amount: session.amount,
-          expiresAt: session.expiresAt,
-          attempt,
-        },
-        now(),
+  async function create(
+    owner: string,
+    cartId: string,
+    patch: Pick<CheckoutPatch, 'destination' | 'discountCodes'>,
+  ): Promise<Checkout> {
+    const cart = await deps.carts.get(owner, cartId);
+    if (!cart) {
+      throw new DomainError(
+        'not_found',
+        `No cart has the ID "${cartId}". Build one with update_cart_items first.`,
       );
-      await deps.checkouts.save(escalated);
-      await recordAudit(deps, owner, 'checkout.payment_started', {
-        checkoutId,
-        status: escalated.status,
-        total: escalated.quotedTotal,
-        detail: `${deps.payments.id}:${session.id}`,
-      });
-      return { checkout: escalated, outcome: 'handoff' };
-    },
+    }
 
-    async cancel(owner, checkoutId) {
-      const checkout = await release((await current(owner, checkoutId)).checkout);
-      if (checkout.status === 'completed') {
-        throw new DomainError(
-          'invalid_state',
-          `This checkout is already paid (order ${checkout.orderId}) and cannot be canceled here.`,
-        );
-      }
-      const canceled = cancel(checkout, now());
-      if (canceled !== checkout) {
-        await deps.checkouts.save(canceled);
-        await recordAudit(deps, owner, 'checkout.cancel', {
-          checkoutId,
-          status: canceled.status,
-        });
-      }
-      return canceled;
-    },
+    const open = await deps.checkouts.findOpenByCart(owner, cartId);
+    const existing = open ? await release((await current(owner, open.id)).checkout) : undefined;
+    if (existing?.status === 'completed') {
+      return existing;
+    }
+
+    const createdAt = now();
+    const base: Checkout =
+      existing && !isTerminal(existing.status)
+        ? existing
+        : {
+            id: deps.ids.next('chk'),
+            owner,
+            cartId,
+            currency: cart.currency,
+            status: 'incomplete',
+            lines: [],
+            fulfillmentOptions: [],
+            discountCodes: [],
+            failedDiscountAttempts: 0,
+            totals: [
+              { type: 'subtotal', amount: 0 },
+              { type: 'total', amount: 0 },
+            ],
+            quotedTotal: 0,
+            messages: [],
+            paymentAttempts: 0,
+            expiresAt: after(deps.settings.checkoutTtlMs),
+            createdAt,
+            updatedAt: createdAt,
+          };
+
+    const destination = patch.destination
+      ? normalizeDestination(patch.destination)
+      : base.destination;
+    const { checkout } = await reevaluate(base, {
+      lineInputs: cart.lines,
+      ...(destination ? { destination } : {}),
+      ...(base.selectedFulfillmentOptionId
+        ? { selectedFulfillmentOptionId: base.selectedFulfillmentOptionId }
+        : {}),
+      discountCodes: patch.discountCodes ?? base.discountCodes,
+      codesSubmitted: patch.discountCodes !== undefined,
+    });
+    await recordAudit(deps, owner, base === existing ? 'checkout.refresh' : 'checkout.create', {
+      cartId,
+      checkoutId: checkout.id,
+      status: checkout.status,
+      total: checkout.quotedTotal,
+    });
+    return checkout;
+  }
+
+  async function get(owner: string, checkoutId: string): Promise<Checkout> {
+    const settled = await current(owner, checkoutId);
+    const { status } = settled.checkout;
+    if (status !== 'incomplete' && status !== 'ready_for_complete') {
+      return withNote(settled);
+    }
+    const { checkout } = await reevaluate(settled.checkout, storedInputs(settled.checkout));
+    return withNote({ ...settled, checkout });
+  }
+
+  async function update(
+    owner: string,
+    checkoutId: string,
+    patch: CheckoutPatch,
+  ): Promise<Checkout> {
+    const checkout = await release((await current(owner, checkoutId)).checkout);
+    assertEditable(checkout);
+
+    const destination = patch.destination
+      ? normalizeDestination(patch.destination)
+      : checkout.destination;
+    const selected = patch.fulfillmentOptionId ?? checkout.selectedFulfillmentOptionId;
+    const { checkout: updated } = await reevaluate(checkout, {
+      lineInputs: checkout.lines,
+      ...(destination ? { destination } : {}),
+      ...(selected ? { selectedFulfillmentOptionId: selected } : {}),
+      discountCodes: patch.discountCodes ?? checkout.discountCodes,
+      codesSubmitted: patch.discountCodes !== undefined,
+    });
+    await recordAudit(deps, owner, 'checkout.update', {
+      checkoutId,
+      status: updated.status,
+      total: updated.quotedTotal,
+    });
+    return updated;
+  }
+
+  async function complete(owner: string, checkoutId: string): Promise<CompletionResult> {
+    const settled = await current(owner, checkoutId);
+    const before = settled.checkout;
+
+    if (before.status === 'completed') {
+      const order = before.orderId ? await deps.orders.get(owner, before.orderId) : undefined;
+      return { checkout: before, outcome: 'completed', ...(order ? { order } : {}) };
+    }
+    if (before.status === 'requires_escalation' || before.status === 'complete_in_progress') {
+      return { checkout: withNote(settled), outcome: 'payment_pending' };
+    }
+    assertEditable(before);
+
+    const { checkout: fresh } = await reevaluate(before, storedInputs(before));
+    if (fresh.status !== 'ready_for_complete' || !fresh.destination) {
+      return { checkout: fresh, outcome: 'not_ready' };
+    }
+    // Payment only starts for a checkout the caller has already seen in this exact
+    // state. The comparison is with the total as it was stored when this call
+    // began: settling a dead payment link re-prices the checkout, and nobody has
+    // been shown that new total yet.
+    if (before.status !== 'ready_for_complete' || fresh.quotedTotal !== settled.shownTotal) {
+      return {
+        checkout: withNote({
+          checkout: withNote({ checkout: fresh, ...(settled.note ? { note: settled.note } : {}) }),
+          note: warningMessage(
+            'total_changed',
+            'The checkout changed since it was last shown. Show the buyer the current total, then call complete_checkout again.',
+            '$.totals',
+          ),
+        }),
+        outcome: 'changed',
+      };
+    }
+
+    const paymentExpiry = [after(deps.settings.paymentTtlMs), fresh.expiresAt].sort()[0];
+    const destinationCountry = fresh.destination.country;
+    const openSession = (attempt: number) =>
+      deps.payments.createSession({
+        checkoutId: fresh.id,
+        amount: fresh.quotedTotal,
+        currency: fresh.currency,
+        lines: fresh.lines.map((line) => ({
+          title: line.title,
+          unitPrice: line.unitPrice,
+          quantity: line.quantity,
+        })),
+        totals: fresh.totals,
+        destinationCountry,
+        expiresAt: paymentExpiry ?? fresh.expiresAt,
+        // Names this attempt at this amount. If saving the checkout fails after the
+        // session is created, the retry gets the same session back instead of a second one.
+        idempotencyKey: `${fresh.id}:${attempt}:${fresh.quotedTotal}`,
+      });
+
+    let attempt = fresh.paymentAttempts + 1;
+    let session = await openSession(attempt);
+    if (session.status !== 'open') {
+      // A leftover from an interrupted earlier call that can no longer be paid.
+      attempt += 1;
+      session = await openSession(attempt);
+    }
+    const escalated = startPayment(
+      fresh,
+      {
+        sessionId: session.id,
+        url: session.url,
+        amount: session.amount,
+        expiresAt: session.expiresAt,
+        attempt,
+      },
+      now(),
+    );
+    await deps.checkouts.save(escalated);
+    await recordAudit(deps, owner, 'checkout.payment_started', {
+      checkoutId,
+      status: escalated.status,
+      total: escalated.quotedTotal,
+      detail: `${deps.payments.id}:${session.id}`,
+    });
+    return { checkout: escalated, outcome: 'handoff' };
+  }
+
+  async function cancelCheckout(owner: string, checkoutId: string): Promise<Checkout> {
+    const checkout = await release((await current(owner, checkoutId)).checkout);
+    if (checkout.status === 'completed') {
+      throw new DomainError(
+        'invalid_state',
+        `This checkout is already paid (order ${checkout.orderId}) and cannot be canceled here.`,
+      );
+    }
+    const canceled = cancel(checkout, now());
+    if (canceled !== checkout) {
+      await deps.checkouts.save(canceled);
+      await recordAudit(deps, owner, 'checkout.cancel', {
+        checkoutId,
+        status: canceled.status,
+      });
+    }
+    return canceled;
+  }
+
+  // Everything that changes a checkout runs under its cart's lock.
+  return {
+    create: (owner, cartId, patch = {}) =>
+      deps.locks.run(cartLock(owner, cartId), () => create(owner, cartId, patch)),
+    get: (owner, checkoutId) => locked(owner, checkoutId, () => get(owner, checkoutId)),
+    update: (owner, checkoutId, patch) =>
+      locked(owner, checkoutId, () => update(owner, checkoutId, patch)),
+    complete: (owner, checkoutId) => locked(owner, checkoutId, () => complete(owner, checkoutId)),
+    cancel: (owner, checkoutId) =>
+      locked(owner, checkoutId, () => cancelCheckout(owner, checkoutId)),
 
     async getOrder(owner, orderId) {
       const order = await deps.orders.get(owner, orderId);

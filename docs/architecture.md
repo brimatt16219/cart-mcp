@@ -2,7 +2,7 @@
 
 cart-mcp is a merchant-side MCP server. An AI agent uses it to search a catalog, build a cart, turn the cart into a checkout, and hand the buyer to a hosted page to pay. The model never sees payment credentials or a street address.
 
-This document describes the target design for the first version. The research behind it is in [research/landscape.md](research/landscape.md), the individual decisions are recorded in [adr/](adr/README.md), and the tool contracts are in [tool-surface.md](tool-surface.md).
+This document describes the design of the first version. The research behind it is in [research/landscape.md](research/landscape.md), the individual decisions are recorded in [adr/](adr/README.md), and the tool contracts are in [tool-surface.md](tool-surface.md).
 
 ## Design principles
 
@@ -85,7 +85,7 @@ Dependencies point inward. The domain imports nothing from the other layers. App
 
 **Checkout.** Created from a cart. It snapshots the cart's lines, prices them, and adds what is needed to pay: a destination (country, region, postal code), the available fulfillment options and the selected one, discount codes, tax, typed totals, a status, an expiry, and after hand-off a `continue_url`. There is at most one open checkout per cart; creating a checkout for a cart that already has one refreshes it from the cart.
 
-**Order.** Created exactly once, when a checkout's payment is confirmed. It records the lines and totals that were paid. Creating the order empties the cart.
+**Order.** Created exactly once, when a checkout's payment is confirmed. It records the lines and totals that were paid. Creating the order takes what was bought out of the cart; anything added to the cart after the checkout was last refreshed stays there.
 
 **Messages.** Every cart and checkout response carries a `messages` array. Business outcomes such as an out-of-stock item, an adjusted quantity or an invalid discount code are reported there with a code, a JSONPath and a severity, rather than as protocol errors.
 
@@ -188,17 +188,33 @@ The model retries. Rather than ask it to mint idempotency keys, the operations a
 
 A UCP-conformant binding would add UCP's `idempotency-key` on top of this.
 
+## Concurrency
+
+Hosts issue tool calls in parallel, so two calls about the same cart can arrive together. Every operation that changes a cart, or a checkout of that cart, runs under a lock keyed by owner and cart. An update and a completion therefore happen one after the other, never interleaved, and a payment link is never left open for a total the checkout no longer has.
+
+The lock (`Locks` in `src/ports/system.ts`) holds within one process. That matches the stores that ship: in-memory, and SQLite for a single server process. Several processes sharing one store would need the lock, or versioned writes, in the store itself; that is on the [roadmap](roadmap.md).
+
+## Payments that cannot be withdrawn
+
+Before a checkout is changed, canceled or expired, its open payment session is closed and then read again. What happens next depends on what the provider reports:
+
+- **Closed:** the change goes ahead.
+- **Paid** (the buyer paid a moment earlier): the order is created and the change is refused.
+- **Still open** (the provider would not close it, as with a bank payment in flight): the change is refused, and the checkout waits, even past its expiry time, until the provider reports the payment as received or failed.
+
+A checkout is never canceled while its payment could still go through.
+
 ## Limits
 
 Enforced when carts and checkouts change, configurable, with conservative defaults: maximum quantity per line, maximum lines per cart, maximum cart value, and a cap on unknown discount codes tried per checkout. Exceeding a limit returns a message, not a silent clamp, except for stock shortfalls, where the quantity is reduced and a `quantity_adjusted` warning says so.
 
 ## Untrusted text
 
-Product titles and descriptions come from the merchant's catalog, which in a real deployment includes text the merchant did not write. Presenters strip markup and control characters, cap the length, and place the text only in data fields. Catalog text never appears in tool descriptions or server instructions.
+Product titles and descriptions come from the merchant's catalog, which in a real deployment includes text the merchant did not write. Presenters remove markup, markdown links and images, anything that reads as an address, and invisible characters, then cap the length, and place the text only in data fields. Messages are cleaned the same way, because they quote product titles. Image addresses are passed on only if they are ordinary `http` or `https` URLs. Catalog text never appears in tool descriptions or server instructions.
 
 ## Audit log
 
-Every state-changing call appends a record: time, principal, tool, a hash of the arguments, the affected IDs, and the resulting status and total. The log is append-only and is the answer to "what did the agent do".
+Every state-changing call appends a record: time, principal, action, the affected IDs, and the resulting status and total. The log is append-only and is the answer to "what did the agent do". It lives in memory, or in the SQLite file when one is configured.
 
 ## Transports and deployment
 

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig, localOrigin } from '../src/config.ts';
 import { createBuyerApp } from '../src/http/app.ts';
@@ -79,7 +80,7 @@ describe('simulated payment page', () => {
     expect(html).toContain('<button class="pay" type="submit">Pay $');
     expect(response.headers.get('content-security-policy')).toContain("default-src 'none'");
     expect(response.headers.get('cache-control')).toBe('no-store');
-    expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(response.headers.get('referrer-policy')).toBe('same-origin');
   });
 
   it('escapes catalog text', async () => {
@@ -95,6 +96,27 @@ describe('simulated payment page', () => {
     ]);
     const html = await (await app.request(await paymentLink('x'))).text();
     expect(html).toContain('Mug &quot;deluxe&quot; &amp; more');
+  });
+
+  it('accepts the form post a browser sends from the page itself', async () => {
+    app = createTestApp();
+    const link = await paymentLink('mug');
+
+    // What a browser sends when the page's own Pay button is pressed.
+    const response = await app.request(`${link}/pay`, {
+      method: 'POST',
+      headers: { origin: BASE, 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(response.status).toBe(303);
+
+    // With "Referrer-Policy: no-referrer" a browser sends "Origin: null" instead, which
+    // is refused. The page must therefore never be served with that policy.
+    const other = await paymentLink('mug');
+    const refused = await app.request(`${other}/pay`, {
+      method: 'POST',
+      headers: { origin: 'null' },
+    });
+    expect(refused.status).toBe(403);
   });
 
   it('can be paid once and only once', async () => {
@@ -218,5 +240,12 @@ describe('configuration', () => {
     expect(localOrigin('127.0.0.1', 3000)).toBe('http://127.0.0.1:3000');
     expect(localOrigin('0.0.0.0', 8080)).toBe('http://localhost:8080');
     expect(localOrigin('::1', 8080)).toBe('http://[::1]:8080');
+  });
+});
+
+describe('server info', () => {
+  it('reports the version in package.json', () => {
+    const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    expect(SERVER_INFO.version).toBe(manifest.version);
   });
 });

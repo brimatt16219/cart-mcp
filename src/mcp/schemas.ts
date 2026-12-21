@@ -48,7 +48,12 @@ export const cartSchema = z.object({
     .array(totalSchema)
     .describe('An estimate: merchandise only, before discounts, shipping and tax.'),
   messages: z.array(messageSchema),
-  checkout_id: z.string().optional().describe("The cart's open checkout, if it has one."),
+  checkout_id: z
+    .string()
+    .optional()
+    .describe(
+      "The cart's open checkout, if it has one. It reflects the cart as of the last create_checkout call.",
+    ),
 });
 
 export const destinationSchema = z.object({

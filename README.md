@@ -37,6 +37,7 @@ An agent calls ten tools: `search_catalog`, `get_product`, `get_cart`, `update_c
 | [Usage](docs/usage.md) | Running the server, connecting a host, the demo shop |
 | [Configuration](docs/configuration.md) | Environment variables and payment providers |
 | [Security model](docs/security.md) | Trust boundaries, threats and controls |
+| [Testing](docs/testing.md) | What the tests cover, and what has not been verified |
 | [Research](docs/research/landscape.md) | The MCP spec, commerce protocols and prior art this is built on |
 | [Decision records](docs/adr/README.md) | Why the stack and design are what they are |
 | [Roadmap](docs/roadmap.md) | What is in the first version and what is deferred |

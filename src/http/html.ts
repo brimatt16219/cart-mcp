@@ -4,7 +4,10 @@ export const HEADERS = {
   'Content-Security-Policy':
     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   'Cache-Control': 'no-store',
-  'Referrer-Policy': 'no-referrer',
+  // Keeps the payment link out of Referer headers sent to other sites. It must not be
+  // no-referrer: browsers then send "Origin: null" with the page's own form posts, and
+  // the Origin check refuses them.
+  'Referrer-Policy': 'same-origin',
   'X-Content-Type-Options': 'nosniff',
 };
 
