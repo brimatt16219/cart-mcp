@@ -1,0 +1,92 @@
+# Security model
+
+A checkout server driven by a language model has an unusual caller: one that can be talked into things. This document lists what cart-mcp assumes, what it defends against, and what it leaves to the deployment.
+
+## Trust boundaries
+
+| Party | Trusted for | Not trusted for |
+|---|---|---|
+| The model | Relaying identifiers and quantities. | Prices, totals, stock, state, identity, or anything it read in product text. |
+| The MCP host | Showing tool results and the payment link to the buyer. | Enforcing limits or confirmation. Hosts differ. |
+| Catalog content | Being product information. | Being free of instructions aimed at the model. |
+| The payment provider | Collecting payment and reporting the amount paid. | |
+| The buyer | Deciding whether to pay, on a page the model does not control. | |
+
+## Threats and controls
+
+### The model is manipulated into buying the wrong thing
+
+A product description, or text elsewhere in the conversation, tells the model to add items or to check out.
+
+- The model cannot pay. `complete_checkout` produces a link; a person has to open it and approve the amount shown on the hosted page.
+- The hosted page shows the line items and total from the server's records, not from anything the model said.
+- Limits on quantity, line count and cart value bound what can be assembled.
+
+### Catalog text carries instructions
+
+- Presenters strip markup and control characters and cap the length of merchant text.
+- Merchant text appears only in data fields of tool results, never in tool descriptions or server instructions.
+- No tool returns personal data or payment data, so an injected instruction has nothing sensitive to exfiltrate through this server.
+
+### Card data reaches the model
+
+- No tool has a parameter for a card number, expiry, security code or wallet token.
+- Payment credentials are entered only on the provider's hosted page. This follows the MCP rule that payment credentials must go through URL-mode elicitation, never form mode.
+- Orders expose no payment instrument details.
+
+### Personal data reaches the model
+
+- Tools accept only a country, region and postal code, which is enough to quote shipping and tax.
+- The street address and email are collected on the hosted page and are not returned by `get_order` or any other tool.
+
+### Someone uses another person's cart
+
+- Every record is stored with its owner, and every lookup is by owner and ID together.
+- IDs carry 128 bits of randomness and are not sequential.
+- A handle belonging to someone else returns the same "not found" as a handle that never existed.
+- In guest mode there is one shared principal and the handle alone grants access. This mode stores no personal data and is meant for demos and development. See [Deployment responsibilities](#deployment-responsibilities).
+
+### A retry places two orders
+
+- An order is keyed by its checkout. The store enforces uniqueness.
+- `complete_checkout` reuses the open payment session for the current checkout revision.
+- Cart updates set absolute quantities.
+
+### The price changes after the buyer agreed
+
+- Totals are recomputed on every checkout call.
+- If the total differs from the last response, `complete_checkout` returns a `total_changed` warning and does not start payment.
+- A payment session is created for an exact amount, and the order is only created when the provider reports that amount paid.
+- Any change to the checkout voids an open payment session.
+
+### `requestState` is tampered with
+
+The state handed to the client during the input-required flow comes back from the client, so it is treated as attacker-controlled.
+
+- It is signed with a server-side key and carries an expiry.
+- It contains only the checkout ID and the payment session ID. The server reloads both from its own store and checks ownership.
+- It is not the record of payment. The provider's reported status is.
+
+### The payment link is used for phishing
+
+- `continue_url` contains an opaque payment session ID and no personal data.
+- The link is not pre-authenticated: opening it grants no access to the cart, only the ability to pay for it.
+- In production the link is HTTPS.
+
+### Discount codes are guessed
+
+- Failed attempts are counted per checkout. After the cap, the checkout refuses further codes.
+
+## Deployment responsibilities
+
+These are outside what the first version enforces:
+
+- **Authentication.** Guest mode is not suitable for a public deployment that stores anything personal. OAuth resource-server support is on the [roadmap](roadmap.md).
+- **TLS.** Terminate HTTPS in front of the server.
+- **`Host` and `Origin` validation.** The SDK handler does not do this. The HTTP app validates `Origin` against an allow-list when one is configured; set it for any browser-reachable deployment.
+- **Rate limiting.** Apply per-client limits at the edge.
+- **Secrets.** The signing key and any Stripe key come from the environment and are never logged.
+
+## Reporting a vulnerability
+
+Please open a private security advisory on the GitHub repository rather than a public issue.
