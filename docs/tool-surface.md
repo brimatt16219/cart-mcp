@@ -186,7 +186,7 @@ After `complete_checkout`, the same object has `status: "requires_escalation"` a
 | `price_changed` | warning | | A line's price differs from when it was added. |
 | `total_changed` | warning | | Total differs from the last response; completion was not started. |
 | `discount_code_invalid` | warning | | Unknown, expired or inapplicable code. |
-| `discount_attempts_exceeded` | error | `unrecoverable` | Too many failed codes on this checkout. |
+| `discount_attempts_exceeded` | warning | | Too many unknown codes were tried on this checkout. New codes are ignored; codes already applied stay. |
 | `limit_exceeded` | error | `recoverable` | Line count or cart value over the configured limit. |
 | `payment_pending` | info | | A payment session is open and unpaid. |
 | `payment_expired` | warning | | The payment session expired; call `complete_checkout` again. |
