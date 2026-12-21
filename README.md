@@ -6,7 +6,7 @@ The idea: what if the cart and checkout experience were exposed as MCP tools, so
 
 ## Status
 
-The whole flow works, from search to a paid order, with a demo catalog, in-memory storage and a simulated payment page. Stripe test mode and SQLite persistence are next. Progress is tracked in the [roadmap](docs/roadmap.md).
+The whole flow works, from search to a paid order, with a demo catalog, in-memory storage, and either a simulated payment page or Stripe Checkout in test mode. SQLite persistence is next. Progress is tracked in the [roadmap](docs/roadmap.md).
 
 ## Try it
 
@@ -17,7 +17,7 @@ pnpm install
 pnpm dev
 ```
 
-The server listens on `http://127.0.0.1:3000/mcp`. Point an MCP host at that URL, or run it over stdio instead with `node src/bin/stdio.ts`. Then ask the assistant to find a product, add it to a cart and check out. Payment is simulated: the link the assistant gives you opens a page with a Pay button, and no money moves.
+The server listens on `http://127.0.0.1:3000/mcp`. Point an MCP host at that URL, or run it over stdio instead with `node src/bin/stdio.ts`. Then ask the assistant to find a product, add it to a cart and check out. Payment is simulated by default: the link the assistant gives you opens a page with a Pay button, and no money moves. To pay through Stripe Checkout with test cards instead, see [Configuration](docs/configuration.md).
 
 ## How it works
 
@@ -34,6 +34,7 @@ An agent calls ten tools: `search_catalog`, `get_product`, `get_cart`, `update_c
 |---|---|
 | [Architecture](docs/architecture.md) | Layers, domain model, checkout state machine, payment hand-off |
 | [Tool surface](docs/tool-surface.md) | Every tool's arguments and results |
+| [Configuration](docs/configuration.md) | Environment variables and payment providers |
 | [Security model](docs/security.md) | Trust boundaries, threats and controls |
 | [Research](docs/research/landscape.md) | The MCP spec, commerce protocols and prior art this is built on |
 | [Decision records](docs/adr/README.md) | Why the stack and design are what they are |

@@ -139,7 +139,7 @@ sequenceDiagram
   S->>P: create payment session for the exact total
   P-->>S: session id and hosted URL
   alt host supports URL-mode elicitation
-    S-->>H: input_required: open hosted URL (signed requestState)
+    S-->>H: input_required: open hosted URL
     H->>B: shows the link in trusted host UI
     B->>P: pays on the hosted page
     H->>S: complete_checkout retried with inputResponses
@@ -158,11 +158,11 @@ sequenceDiagram
 Two providers ship with the first version, behind one `PaymentProvider` port:
 
 - **Mock.** The server hosts a simulated payment page itself. It needs no account and is the default, so the whole flow runs with zero setup.
-- **Stripe Checkout, test mode.** The server creates a Stripe Checkout Session and uses its URL as `continue_url`. Enabled by setting a Stripe test key.
+- **Stripe Checkout, test mode.** The server creates a Stripe Checkout Session whose line items add up to exactly the checkout total and uses its URL as `continue_url`. Stripe collects the card and the delivery address. Enabled with `PAYMENT_PROVIDER=stripe` and a test-mode key; see [Configuration](configuration.md).
 
 Payment status is read from the provider when the agent comes back, so the first version needs no webhook endpoint. A webhook listener is a later addition for orders that should complete even if the agent never returns.
 
-In stdio mode there is no HTTP server for the model to talk to, so the stdio entry starts a small loopback-only listener that serves the mock payment page and the return page.
+In stdio mode there is no HTTP server for the model to talk to, so the stdio entry starts a small loopback-only listener that serves the mock payment page and the pages a provider sends the buyer back to.
 
 ## Ownership and identity
 

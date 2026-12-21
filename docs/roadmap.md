@@ -8,7 +8,7 @@ The goal is a server that runs with zero setup and demonstrates the whole flow, 
 - [x] Domain core: money, cart, pricing, checkout state machine, with unit tests
 - [x] Ten MCP tools over Streamable HTTP and stdio
 - [x] Payment hand-off with the mock hosted page
-- [ ] Stripe Checkout adapter (test mode)
+- [x] Stripe Checkout adapter (test mode)
 - [ ] SQLite persistence alongside the in-memory store
 - [ ] End-to-end tests through a real MCP client
 
@@ -18,6 +18,7 @@ The goal is a server that runs with zero setup and demonstrates the whole flow, 
 |---|---|
 | OAuth 2.1 resource server (RFC 9728 metadata, audience validation, scopes with step-up on checkout) | Needs an external identity provider to be useful. The principal abstraction is in place from the start, so this is an adapter and middleware, not a redesign. |
 | URL elicitation for 2025-era hosts | The link is offered through elicitation only to hosts that speak 2026-07-28. Hosts on the 2025 protocol get `continue_url` in the result, which works everywhere. Stateful 2025 connections could be asked directly. |
+| Live Stripe payments | The adapter refuses live keys. It has been exercised against a simulated Stripe client only, and needs a run against a Stripe test account, zero-total orders and special-case currencies handled, and webhooks, before that restriction is lifted. |
 | Payment webhooks | The first version reads payment status when the agent returns. Webhooks matter when orders must complete without the agent coming back. |
 | UCP-conformant binding and `/.well-known/ucp` profile | The domain model already uses UCP vocabulary. A conformant binding adds UCP's exact tool shapes, the agent profile argument, and idempotency keys as a second tool layer over the same services. |
 | Delegated payment tokens (`complete_checkout` with an opaque credential such as a Stripe Shared Payment Token) | Needs authenticated agents and a provider preview API. It would be opt-in, and would never accept a raw card number. |
