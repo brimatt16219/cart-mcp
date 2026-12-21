@@ -36,8 +36,6 @@ pnpm test        # tests only
 pnpm dev         # HTTP server with reload
 ```
 
-These commands exist once the scaffold lands.
-
 ## Security
 
 Report vulnerabilities through a private GitHub security advisory, not a public issue. See [docs/security.md](docs/security.md).
